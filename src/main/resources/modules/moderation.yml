@@ -1,0 +1,148 @@
+# ==============================================================================
+# YEss 模块配置：moderation（轻量跨服管理与巡查工具）
+# 说明：
+#   - 独立子开关控制：未开启的子功能不会注册任何命令、事件监听、跨服订阅或 PAPI 变量
+#   - 持久化表：{prefix}punishments（自动兼容 SQLite 与 MySQL，完整支持离线玩家 UUID）
+#   - 玩家状态：vanish / freeze 同步持久化至核心表 {prefix}player_kv（namespace="moderation"）
+#   - PlaceholderAPI 变量：%yess_vanish%（仅 features.vanish=true 时注册）
+#   - 权限节点：
+#       yess.mod.kick / yess.mod.ban / yess.mod.tempban / yess.mod.unban
+#       yess.mod.mute / yess.mod.unmute / yess.mod.warn / yess.mod.history
+#       yess.mod.freeze
+#       yess.mod.gamemode / yess.mod.gamemode.others
+#       yess.mod.vanish / yess.mod.vanish.others / yess.mod.vanish.see
+#       yess.mod.invsee / yess.mod.ecsee
+#       yess.mod.staffchat
+#       yess.mod.sudo / yess.mod.sudo.exempt
+# ==============================================================================
+
+# 独立子功能开关（修改后可执行 /yess reload moderation 热切换）
+features:
+  # /kick /ban /tempban /unban /warn /history + 登录封禁拦截
+  punishments: true
+  # /mute /unmute + 聊天与私聊指令通用禁言拦截
+  mute: true
+  # /freeze + 冻结防护与登出告警
+  freeze: true
+  # /gm (/gamemode) 游戏模式切换
+  gamemode: true
+  # /vanish (/v) 隐身 + 拾取/伤害/仇恨防护 + %yess_vanish%
+  vanish: true
+  # /invsee /ecsee 背包与末影箱查看编辑（默认关闭以避让 OpenInv）
+  inventory-inspect: false
+  # /staffchat (/sc) 跨服管理员专属频道
+  staff-chat: true
+  # /sudo 强制执行命令或发言（高危，受 yess.mod.sudo.exempt 保护）
+  sudo: true
+
+defaults:
+  kick-reason: "违反服务器规则"
+  ban-reason: "违反服务器规则"
+  mute-reason: "违反聊天规范"
+  history-limit: 20
+
+mute:
+  # 禁言期间同时拦截的私聊与发言指令列表（不区分大小写，自动剥离命名空间前缀）
+  blocked-commands:
+    - "msg"
+    - "w"
+    - "r"
+    - "tell"
+    - "whisper"
+    - "reply"
+    - "m"
+    - "pm"
+    - "t"
+    - "me"
+    - "emsg"
+    - "etell"
+
+freeze:
+  # 冻结期间仍允许玩家执行的申诉/私聊指令
+  allowed-commands:
+    - "msg"
+    - "w"
+    - "r"
+    - "tell"
+    - "helpop"
+
+vanish:
+  # 隐身期间阻止拾取掉落物
+  prevent-pickup: true
+  # 隐身期间免疫伤害
+  prevent-damage: true
+  # 隐身期间阻止怪物锁定仇恨
+  prevent-mob-target: true
+
+staff-chat:
+  # 是否同时在控制台输出管理员频道消息
+  log-to-console: true
+
+messages:
+  usage-kick: "<yellow>用法：<white>/kick <玩家> [原因...]</white>"
+  usage-ban: "<yellow>用法：<white>/ban <玩家> [原因...]</white>"
+  usage-tempban: "<yellow>用法：<white>/tempban <玩家> <时长如 30s/10m/2h/7d/1w> [原因...]</white>"
+  usage-unban: "<yellow>用法：<white>/unban <玩家></white>"
+  usage-mute: "<yellow>用法：<white>/mute <玩家> [时长] [原因...]</white>"
+  usage-unmute: "<yellow>用法：<white>/unmute <玩家></white>"
+  usage-warn: "<yellow>用法：<white>/warn <玩家> <原因...></white>"
+  usage-history: "<yellow>用法：<white>/history <玩家></white>"
+  usage-freeze: "<yellow>用法：<white>/freeze <玩家></white>"
+  usage-gm: "<yellow>用法：<white>/gm <0|1|2|3|s|c|a|sp> [玩家]</white>"
+  usage-invsee: "<yellow>用法：<white>/invsee <在线玩家></white>"
+  usage-ecsee: "<yellow>用法：<white>/ecsee <在线玩家></white>"
+  usage-sudo: "<yellow>用法：<white>/sudo <在线玩家> <命令|c:发言内容></white>"
+  invalid-duration: "<red>无效的时长格式：<white>{0}</white>（支持如 <yellow>30s</yellow>、<yellow>10m</yellow>、<yellow>2h</yellow>、<yellow>7d</yellow>、<yellow>1w</yellow>）。"
+
+  kick-screen: "<red><bold>你已被踢出服务器</bold></red>\n<gray>执行者：<white>{0}</white>\n<gray>原因：<yellow>{1}</yellow>"
+  kick-success: "<green>已踢出玩家 <white>{0}</white>，原因：<gray>{1}</gray>。"
+
+  ban-screen: "<red><bold>你的账号已被封禁</bold></red>\n<gray>执行者：<white>{0}</white>\n<gray>剩余时长：<yellow>{1}</yellow>\n<gray>原因：<white>{2}</white>"
+  ban-success: "<green>已封禁玩家 <white>{0}</white>（时长：<yellow>{1}</yellow>），原因：<gray>{2}</gray>。"
+  unban-success: "<green>已解除玩家 <white>{0}</white> 的封禁。"
+  unban-not-banned: "<yellow>玩家 <white>{0}</white> 当前没有生效中的封禁记录。"
+
+  mute-success: "<green>已禁言玩家 <white>{0}</white>（时长：<yellow>{1}</yellow>），原因：<gray>{2}</gray>。"
+  mute-notify-target: "<red>你已被管理员 <white>{1}</white> 禁言（时长：<yellow>{0}</yellow>），原因：<gray>{2}</gray>。"
+  mute-blocked: "<red>你当前正处于禁言状态（剩余：<yellow>{0}</yellow>），原因：<gray>{1}</gray>。"
+  unmute-success: "<green>已解除玩家 <white>{0}</white> 的禁言。"
+  unmute-notify-target: "<green>管理员 <white>{0}</white> 已解除你的禁言。"
+  unmute-not-muted: "<yellow>玩家 <white>{0}</white> 当前未被禁言。"
+
+  warn-success: "<green>已向玩家 <white>{0}</white> 发送警告，原因：<gray>{1}</gray>。"
+  warn-notify-target: "<red><bold>[警告]</bold></red> <yellow>你收到来自 <white>{0}</white> 的警告：<white>{1}</white>"
+
+  history-empty: "<yellow>玩家 <white>{0}</white> 没有任何处罚历史记录。"
+  history-header: "<dark_gray>========== <aqua>{0} 的处罚历史（最近 {1} 条）</aqua> <dark_gray>=========="
+  history-entry: "<gray>#{0} <gold>[{1}]</gold> <white>{2}</white> <dark_gray>| <gray>操作者:<white>{3}</white> <dark_gray>| <gray>{4} <dark_gray>(<yellow>{5}</yellow>) <dark_gray>- <white>{6}</white>"
+
+  freeze-success: "<aqua>已冻结玩家 <white>{0}</white>。"
+  unfreeze-success: "<green>已解冻玩家 <white>{0}</white>。"
+  freeze-notify-frozen: "<red><bold>你已被管理员 {0} 冻结！</bold></red> <yellow>请配合检查，切勿退出服务器。"
+  freeze-notify-unfrozen: "<green>管理员 <white>{0}</white> 已解除你的冻结状态。"
+  freeze-rejoin-reminder: "<red>你仍处于冻结状态，请配合管理员检查。"
+  freeze-action-blocked: "<red>你当前已被冻结，无法执行该操作。"
+  freeze-quit-alert: "<red><bold>[冻结告警]</bold></red> <yellow>被冻结玩家 <white>{0}</white> 已在服务器 <aqua>{1}</aqua> 离线！"
+
+  gm-invalid: "<red>无效的游戏模式：<white>{0}</white>（支持 0/1/2/3/s/c/a/sp）。"
+  gm-set-self: "<green>你的游戏模式已切换为 <aqua>{0}</aqua>。"
+  gm-set-other: "<green>已将玩家 <white>{0}</white> 的游戏模式切换为 <aqua>{1}</aqua>。"
+  gm-set-by-other: "<gray>管理员 <white>{0}</white> 将你的游戏模式切换为 <aqua>{1}</aqua>。"
+
+  vanish-enabled: "<green>已开启隐身模式，普通玩家将无法看到你。"
+  vanish-disabled: "<yellow>已关闭隐身模式，你现在对所有玩家可见。"
+  vanish-enable-other: "<green>已为玩家 <white>{0}</white> 开启隐身模式。"
+  vanish-disable-other: "<yellow>已为玩家 <white>{0}</white> 关闭隐身模式。"
+  vanish-rejoin-reminder: "<gray>你当前仍处于隐身模式，输入 <yellow>/vanish</yellow> 可退出。"
+
+  invsee-self: "<yellow>无法使用 /invsee 查看自己的背包，请直接按 E 打开。"
+  invsee-opened: "<green>正在查看玩家 <white>{0}</white> 的背包。"
+  ecsee-opened: "<green>正在查看玩家 <white>{0}</white> 的末影箱。"
+
+  staffchat-toggle-on: "<green>已锁定管理员聊天频道，接下来发送的聊天将自动发往跨服管理频道。"
+  staffchat-toggle-off: "<yellow>已退出管理员聊天频道锁定模式。"
+  staffchat-format: "<dark_gray>[<light_purple><bold>SC</bold></light_purple><dark_gray>|<aqua>{0}</aqua>] <white>{1}</white><dark_gray>: <gray>{2}"
+
+  sudo-exempt: "<red>无法对受保护玩家 <white>{0}</white> 执行 /sudo（拥有 <yellow>yess.mod.sudo.exempt</yellow>）。"
+  sudo-success: "<green>已强制玩家 <white>{0}</white> 执行：<gray>{1}</gray>。"
+  sudo-success-remote: "<green>已向服务器 <aqua>{1}</aqua> 转发对玩家 <white>{0}</white> 的 sudo 指令：<gray>{2}</gray>。"

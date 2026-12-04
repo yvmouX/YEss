@@ -1,0 +1,57 @@
+# ==============================================================================
+# YEss Core Messages (English - MiniMessage)
+# Note: Module-specific messages live in plugins/YEss/modules/<module-id>.yml under `messages:`.
+# ==============================================================================
+
+prefix: "<dark_gray>[<gradient:#38BDF8:#818CF8><bold>YEss</bold></gradient><dark_gray>] <reset>"
+
+common:
+  no-permission: "<red>You do not have permission to perform this action."
+  player-only: "<red>This command can only be used by an online player."
+  player-not-found: "<red>Player <white>{0}</white> was not found."
+  player-offline: "<red>Player <white>{0}</white> is currently offline."
+  invalid-number: "<red>Invalid number: <white>{0}</white>."
+  invalid-args: "<red>Invalid arguments. Usage: <yellow>{0}</yellow>"
+  internal-error: "<red>An internal error occurred. Please check the server console."
+  cooldown: "<red>Please wait <yellow>{0}</yellow>s before doing that again."
+  module-disabled: "<red>Module <white>{0}</white> is currently disabled."
+
+command:
+  help-header: "<dark_gray>========== <gradient:#38BDF8:#818CF8><bold>YEss v{0} Admin Help</bold></gradient> <dark_gray>=========="
+  help-line: "<gray>• <aqua>{0}</aqua> <dark_gray>- <white>{1}</white>"
+  help-footer: "<dark_gray>========================================="
+  version: "<gray>YEss <aqua>v{0}</aqua> <dark_gray>| <gray>YLib <aqua>{1}</aqua> <dark_gray>| <gray>Server <white>{2}</white>"
+  status-header: "<dark_gray>========== <gradient:#38BDF8:#818CF8><bold>YEss Status</bold></gradient> <dark_gray>=========="
+  status-server: "<gray>Server ID: <white>{0}</white> <dark_gray>| <gray>Platform: <aqua>{1}</aqua>"
+  status-storage: "<gray>Storage: <white>{0}</white>"
+  status-cross-server: "<gray>Cross-Server: <white>{0}</white> <dark_gray>| <gray>Network Online: <green>{1}</green>"
+  status-modules: "<gray>Enabled Modules: <green>{0}</green><gray> / <white>{1}</white>"
+  reload-core-success: "<green>Reloaded YEss core config, language files, and enabled modules ({0}ms)."
+  reload-module-success: "<green>Reloaded module <aqua>{0}</aqua>."
+  reload-module-not-enabled: "<yellow>Module <white>{0}</white> is not enabled."
+  module-not-found: "<red>Unknown module <white>{0}</white>. Use <yellow>/yess module list</yellow>."
+  module-list-header: "<dark_gray>========== <gradient:#38BDF8:#818CF8><bold>YEss Modules ({0}/{1} enabled)</bold></gradient> <dark_gray>=========="
+  module-list-entry-enabled: "<green>●</green> <white>{0}</white> <dark_gray>(<gray>{1}</gray>) <green>[ON]</green>"
+  module-list-entry-disabled: "<red>○</red> <gray>{0}</gray> <dark_gray>(<gray>{1}</gray>) <red>[OFF]</red>"
+  module-info-header: "<dark_gray>========== <aqua>Module Info: {0}</aqua> <dark_gray>=========="
+  module-info-line: "<gray>{0}: <white>{1}</white>"
+  module-enable-success: "<green>Enabled module <aqua>{0}</aqua> and saved to config.yml."
+  module-enable-already: "<yellow>Module <white>{0}</white> is already enabled."
+  module-enable-failed: "<red>Failed to enable module <white>{0}</white>: <gray>{1}</gray>"
+  module-disable-success: "<yellow>Disabled module <aqua>{0}</aqua> and saved to config.yml."
+  module-disable-already: "<yellow>Module <white>{0}</white> is already disabled."
+  module-disable-failed: "<red>Failed to disable module <white>{0}</white>: <gray>{1}</gray>"
+
+teleport:
+  warmup-start: "<gray>Teleporting in <yellow>{0}</yellow>s. Please stand still..."
+  warmup-tick: "<yellow>Teleporting in <white>{0}</white>s"
+  warmup-cancelled-move: "<red>Teleport cancelled because you moved."
+  warmup-cancelled-damage: "<red>Teleport cancelled because you took damage."
+  warmup-cancelled-other: "<red>Teleport cancelled."
+  already-warming-up: "<red>You already have a pending teleport."
+  success: "<green>Teleported!"
+  failed: "<red>Teleport failed: destination world is unavailable."
+  unsafe-location: "<red>Could not find a safe landing location. Teleport cancelled."
+  cross-server-transfer: "<gray>Transferring to server <aqua>{0}</aqua>..."
+  cross-server-unavailable: "<red>Destination is on server <white>{0}</white>, but cross-server mode is disabled."
+  cross-server-landed: "<green>Cross-server teleport complete!"

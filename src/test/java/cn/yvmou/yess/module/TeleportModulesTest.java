@@ -1,0 +1,721 @@
+package cn.yvmou.yess.module;
+
+import cn.yvmou.ylib.messaging.BusMessage;
+import cn.yvmou.ylib.messaging.BusSubscription;
+import cn.yvmou.ylib.messaging.CrossServerBus;
+import cn.yvmou.ylib.messaging.CrossServerMode;
+import cn.yvmou.ylib.scheduler.TestScheduler;
+import cn.yvmou.yess.YEssPlugin;
+import cn.yvmou.yess.core.ModuleIds;
+import cn.yvmou.yess.core.ServerLocation;
+import cn.yvmou.yess.module.home.HomeModule;
+import cn.yvmou.yess.module.home.HomeRecord;
+import cn.yvmou.yess.module.home.HomeRepository;
+import cn.yvmou.yess.module.spawn.SpawnModule;
+import cn.yvmou.yess.module.spawn.SpawnRecord;
+import cn.yvmou.yess.module.spawn.SpawnRepository;
+import cn.yvmou.yess.module.teleport.BackLocationRecord;
+import cn.yvmou.yess.module.teleport.BackLocationRepository;
+import cn.yvmou.yess.module.teleport.SafeRandomTeleportFinder;
+import cn.yvmou.yess.module.teleport.TeleportModule;
+import cn.yvmou.yess.module.tpa.TpaModule;
+import cn.yvmou.yess.module.tpa.TpaRequest;
+import cn.yvmou.yess.module.tpa.TpaRequestManager;
+import cn.yvmou.yess.module.warp.WarpModule;
+import cn.yvmou.yess.module.warp.WarpRecord;
+import cn.yvmou.yess.module.warp.WarpRepository;
+import cn.yvmou.yess.sync.CrossServerMessage;
+import cn.yvmou.yess.sync.CrossServerService;
+import cn.yvmou.yess.sync.TeleportOptions;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
+import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockbukkit.mockbukkit.MockBukkit;
+import org.mockbukkit.mockbukkit.ServerMock;
+import org.mockbukkit.mockbukkit.entity.PlayerMock;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class TeleportModulesTest {
+
+    private ServerMock server;
+    private TestScheduler scheduler;
+    private InMemoryCrossServerBus fakeBus;
+    private YEssPlugin plugin;
+    private World world;
+
+    @BeforeEach
+    void setUp() {
+        server = MockBukkit.mock();
+        world = server.addSimpleWorld("world");
+        scheduler = TestScheduler.immediate();
+        fakeBus = new InMemoryCrossServerBus("survival-1");
+
+        YEssPlugin.setTestOverrides(new YEssPlugin.TestOverrides(
+                scheduler,
+                null,
+                fakeBus,
+                null
+        ));
+        plugin = MockBukkit.load(YEssPlugin.class);
+        // 打开跨服总开关并保存以便测试跨服广播/定向消息路由
+        plugin.getConfig().set("cross-server.enabled", true);
+        plugin.getConfig().set("cross-server.transport", "redis");
+        plugin.saveConfig();
+        plugin.reloadCore();
+    }
+
+    @AfterEach
+    void tearDown() {
+        YEssPlugin.setTestOverrides(null);
+        MockBukkit.unmock();
+    }
+
+    // =========================================================================
+    // 1. 配置文件完整性、UTF-8 无 BOM 与模块零泄漏启停校验
+    // =========================================================================
+
+    @Test
+    void moduleYamlResourcesAreValidUtf8WithoutBom() throws IOException {
+        String[] modules = {"spawn", "home", "warp", "tpa", "teleport"};
+        for (String id : modules) {
+            String path = "modules/" + id + ".yml";
+            byte[] bytes;
+            try (InputStream in = getClass().getClassLoader().getResourceAsStream(path)) {
+                assertNotNull(in, "Missing module default config resource: " + path);
+                bytes = in.readAllBytes();
+            }
+            assertTrue(bytes.length > 0, "Empty resource: " + path);
+            if (bytes.length >= 3) {
+                boolean hasBom = (bytes[0] & 0xFF) == 0xEF
+                        && (bytes[1] & 0xFF) == 0xBB
+                        && (bytes[2] & 0xFF) == 0xBF;
+                assertFalse(hasBom, "Module config must be UTF-8 without BOM: " + path);
+            }
+            YamlConfiguration yaml;
+            try (InputStream in = getClass().getClassLoader().getResourceAsStream(path);
+                 InputStreamReader reader = new InputStreamReader(in, StandardCharsets.UTF_8)) {
+                yaml = YamlConfiguration.loadConfiguration(reader);
+            }
+            assertNotNull(yaml.getConfigurationSection("messages"), "Module YAML must define messages section: " + path);
+        }
+    }
+
+    @Test
+    void allFiveModulesRegisteredDisabledByDefaultAndCleanUpOnDisable() {
+        String[] ids = {ModuleIds.SPAWN, ModuleIds.HOME, ModuleIds.WARP, ModuleIds.TPA, ModuleIds.TELEPORT};
+        for (String id : ids) {
+            var mod = plugin.moduleManager().getModule(id);
+            assertTrue(mod.isPresent(), "TeleportModuleGroup must register module: " + id);
+            assertFalse(mod.get().isEnabled(), "Module must default to disabled: " + id);
+        }
+
+        // 逐一启用并验证对应命令已注册
+        for (String id : ids) {
+            assertTrue(plugin.enableModuleAndSave(id), "Should enable module: " + id);
+        }
+        String[] expectedCommands = {
+                "setspawn", "spawn",
+                "sethome", "home", "delhome", "homes",
+                "setwarp", "warp", "delwarp", "warps",
+                "tpa", "tpahere", "tpaccept", "tpdeny", "tptoggle",
+                "tp", "tphere", "tppos", "top", "back", "rtp"
+        };
+        for (String cmd : expectedCommands) {
+            assertTrue(plugin.ylib().getCommandManager().isRegistered(cmd), "Command should be registered: " + cmd);
+        }
+        assertNotNull(plugin.placeholders().resolve(null, "home_count"));
+        assertNotNull(plugin.placeholders().resolve(null, "home_max"));
+
+        // 全部停用并验证命令与 PAPI 占位符零残留
+        for (String id : ids) {
+            assertTrue(plugin.disableModuleAndSave(id), "Should disable module: " + id);
+        }
+        for (String cmd : expectedCommands) {
+            assertFalse(plugin.ylib().getCommandManager().isRegistered(cmd), "Command leaked after disable: " + cmd);
+        }
+        assertNull(plugin.placeholders().resolve(null, "home_count"));
+        assertNull(plugin.placeholders().resolve(null, "home_max"));
+    }
+
+    // =========================================================================
+    // 2. spawn 模块测试（建表 CRUD、主城命令、跨服缓存同步、首登与死亡重生）
+    // =========================================================================
+
+    @Test
+    void spawnCrudCommandsCrossServerSyncFirstJoinAndRespawn() throws Exception {
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.SPAWN));
+        SpawnModule spawnMod = (SpawnModule) plugin.moduleManager().getModule(ModuleIds.SPAWN).orElseThrow();
+        spawnMod.moduleConfig().set("teleport.warmup-seconds", 0);
+        spawnMod.moduleConfig().set("teleport.cooldown-seconds", 0);
+
+        // 准备安全方块地面
+        prepareSafeSpot(world, 30, 70, -20);
+        prepareSafeSpot(world, 0, 64, 0);
+
+        // 1. Repository CRUD 校验（SQLite 真实迁移表）
+        SpawnRepository repo = spawnMod.repository();
+        ServerLocation hubLoc = new ServerLocation("survival-1", "world", 30.5, 70.0, -19.5, 90f, 0f);
+        repo.upsert(new SpawnRecord("default", hubLoc, 1000L));
+        Optional<SpawnRecord> loaded = repo.findByKey("DEFAULT");
+        assertTrue(loaded.isPresent());
+        assertEquals(hubLoc, loaded.get().location());
+
+        // 2. /setspawn 命令写入、缓存刷新与跨服广播
+        PlayerMock admin = server.addPlayer("SpawnAdmin");
+        admin.setOp(true);
+        admin.teleport(new Location(world, 30.5, 70.0, -19.5, 180f, 5f));
+        fakeBus.published.clear();
+        assertTrue(admin.performCommand("setspawn"));
+        assertTrue(spawnMod.getCachedActiveSpawn().isPresent());
+        assertEquals(30.5, spawnMod.getCachedActiveSpawn().get().location().x(), 1e-6);
+        assertTrue(fakeBus.published.stream().anyMatch(m -> m.channel.equals(CrossServerService.busChannelForModule("spawn"))
+                && m.payload.contains(SpawnModule.ACTION_SYNC_SPAWN)));
+
+        // 3. /spawn 命令传送玩家回主城
+        PlayerMock guest = server.addPlayer("GuestPlayer");
+        guest.teleport(new Location(world, 0.5, 64.0, 0.5));
+        assertTrue(guest.performCommand("spawn"));
+        assertEquals(30.5, guest.getLocation().getX(), 1e-6);
+        assertEquals(70.0, guest.getLocation().getY(), 1e-6);
+
+        // 4. 死亡重生自动返回主城（非床重生）
+        PlayerRespawnEvent respawnEvent = new PlayerRespawnEvent(
+                guest, new Location(world, 0.5, 64.0, 0.5), false, false, PlayerRespawnEvent.RespawnReason.DEATH);
+        Bukkit.getPluginManager().callEvent(respawnEvent);
+        assertEquals(30.5, respawnEvent.getRespawnLocation().getX(), 1e-6);
+        assertEquals(70.0, respawnEvent.getRespawnLocation().getY(), 1e-6);
+
+        // 尊重床重生点
+        Location bedLoc = new Location(world, 12.5, 64.0, 12.5);
+        PlayerRespawnEvent bedRespawn = new PlayerRespawnEvent(
+                guest, bedLoc, true, false, PlayerRespawnEvent.RespawnReason.DEATH);
+        Bukkit.getPluginManager().callEvent(bedRespawn);
+        assertEquals(12.5, bedRespawn.getRespawnLocation().getX(), 1e-6);
+
+        // 5. 跨服 sync_spawn 广播更新缓存
+        ServerLocation remoteHub = new ServerLocation("lobby", "hub_world", 100.5, 80.0, 100.5, 0f, 0f);
+        CrossServerMessage syncMsg = CrossServerMessage.builder("lobby", ModuleIds.SPAWN, SpawnModule.ACTION_SYNC_SPAWN)
+                .put("spawnKey", "default")
+                .put("location", remoteHub)
+                .put("updatedAt", System.currentTimeMillis())
+                .build();
+        fakeBus.deliverFromRemote(CrossServerService.busChannelForModule(ModuleIds.SPAWN), "lobby", syncMsg.toJson());
+        assertEquals("lobby", spawnMod.getCachedActiveSpawn().orElseThrow().location().server());
+
+        // 6. 切换 global-spawn: false 使用本服独立主城键
+        spawnMod.moduleConfig().set("global-spawn", false);
+        assertEquals("survival-1", spawnMod.activeSpawnKey());
+
+        assertTrue(repo.delete("default"));
+        assertTrue(repo.findByKey("default").isEmpty());
+    }
+
+    // =========================================================================
+    // 3. home 模块测试（建表 CRUD、权限上限计算、世界黑名单、PAPI 与命令）
+    // =========================================================================
+
+    @Test
+    void homeCrudLimitCalculationWorldBlacklistPapiAndCommands() throws Exception {
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.HOME));
+        HomeModule homeMod = (HomeModule) plugin.moduleManager().getModule(ModuleIds.HOME).orElseThrow();
+        homeMod.moduleConfig().set("teleport.warmup-seconds", 0);
+        homeMod.moduleConfig().set("teleport.cooldown-seconds", 0);
+        homeMod.moduleConfig().set("default-limit", 2);
+        homeMod.moduleConfig().set("disabled-worlds", List.of("blocked_world"));
+
+        prepareSafeSpot(world, 15, 66, 15);
+        prepareSafeSpot(world, 50, 68, -10);
+        prepareSafeSpot(world, 0, 64, 0);
+
+        // 1. Repository CRUD
+        HomeRepository repo = homeMod.repository();
+        UUID ownerId = UUID.randomUUID();
+        ServerLocation loc1 = new ServerLocation("survival-1", "world", 15.5, 66.0, 15.5, 0f, 0f);
+        repo.upsert(new HomeRecord(ownerId, "Base", loc1, 1000L, 1000L));
+        Optional<HomeRecord> fetched = repo.findOne(ownerId, "base");
+        assertTrue(fetched.isPresent());
+        assertEquals(1000L, fetched.get().createdAt());
+        assertEquals(1, repo.countByOwner(ownerId));
+
+        // 2. 权限上限计算（默认 / 多重 limit.<n> 取最大 / unlimited）
+        PlayerMock vip = server.addPlayer("VipPlayer");
+        assertEquals(2, HomeModule.calculateHomeLimit(vip, 2));
+        vip.addAttachment(plugin, "yess.home.limit.3", true);
+        vip.addAttachment(plugin, "yess.home.limit.7", true);
+        assertEquals(7, HomeModule.calculateHomeLimit(vip, 2));
+        assertEquals("7", plugin.placeholders().resolve(vip, "home_max"));
+
+        vip.addAttachment(plugin, HomeModule.PERM_LIMIT_UNLIMITED, true);
+        assertEquals(HomeModule.UNLIMITED, HomeModule.calculateHomeLimit(vip, 2));
+        assertEquals("∞", plugin.placeholders().resolve(vip, "home_max"));
+
+        // 3. 普通玩家上限限制 + 覆盖已有家允许 + PAPI 实时更新
+        PlayerMock player = server.addPlayer("HomeOwner");
+        player.teleport(new Location(world, 15.5, 66.0, 15.5));
+        assertTrue(player.performCommand("sethome base"));
+        assertEquals("1", plugin.placeholders().resolve(player, "home_count"));
+        assertEquals("2", plugin.placeholders().resolve(player, "home_max"));
+
+        player.teleport(new Location(world, 50.5, 68.0, -9.5));
+        assertTrue(player.performCommand("sethome mine"));
+        assertEquals("2", plugin.placeholders().resolve(player, "home_count"));
+
+        // 达到上限 2/2 后新建第 3 个家被拒，但覆盖已有家 base 允许
+        assertTrue(player.performCommand("sethome extra"));
+        assertEquals(2, homeMod.getCachedHomes(player.getUniqueId()).size());
+        assertTrue(player.performCommand("sethome base"));
+        assertEquals(50.5, homeMod.getCachedHomes(player.getUniqueId()).get("base").location().x(), 1e-6);
+
+        // 4. 禁止设家世界黑名单校验
+        World blockedWorld = server.addSimpleWorld("blocked_world");
+        player.teleport(new Location(blockedWorld, 0.5, 64.0, 0.5));
+        assertTrue(homeMod.isWorldDisabled("BLOCKED_WORLD"));
+        assertTrue(player.performCommand("delhome mine"));
+        assertEquals(1, homeMod.getCachedHomes(player.getUniqueId()).size());
+        assertTrue(player.performCommand("sethome netherbase"));
+        assertFalse(homeMod.getCachedHomes(player.getUniqueId()).containsKey("netherbase"));
+
+        // 5. 仅剩 1 个家时，直接 /home 无参数直传
+        player.teleport(new Location(world, 0.5, 64.0, 0.5));
+        assertTrue(player.performCommand("home"));
+        assertEquals(50.5, player.getLocation().getX(), 1e-6);
+        assertEquals(68.0, player.getLocation().getY(), 1e-6);
+    }
+
+    // =========================================================================
+    // 4. warp 模块测试（建表 CRUD、贪婪描述、独立地标权限、跨服同步）
+    // =========================================================================
+
+    @Test
+    void warpCrudGreedyDescriptionPermissionsAndCrossServerSync() throws Exception {
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.WARP));
+        WarpModule warpMod = (WarpModule) plugin.moduleManager().getModule(ModuleIds.WARP).orElseThrow();
+        warpMod.moduleConfig().set("teleport.warmup-seconds", 0);
+        warpMod.moduleConfig().set("teleport.cooldown-seconds", 0);
+
+        prepareSafeSpot(world, 80, 72, 40);
+        prepareSafeSpot(world, 0, 64, 0);
+
+        // 1. /setwarp 支持多词贪婪描述
+        PlayerMock admin = server.addPlayer("WarpAdmin");
+        admin.setOp(true);
+        admin.teleport(new Location(world, 80.5, 72.0, 40.5));
+        assertTrue(admin.performCommand("setwarp market 商业中心 自由交易广场"));
+
+        WarpRecord market = warpMod.getCachedWarp("market").orElseThrow();
+        assertEquals("商业中心 自由交易广场", market.description());
+        assertEquals(80.5, market.location().x(), 1e-6);
+
+        // 2. 独立地标权限校验（per-warp-permission 与 permissionRequired）
+        WarpRepository repo = warpMod.repository();
+        WarpRecord vipArea = new WarpRecord(
+                "vip_lounge",
+                new ServerLocation("survival-1", "world", 80.5, 72.0, 40.5, 0f, 0f),
+                "VIP 专属休息室",
+                true,
+                "WarpAdmin",
+                System.currentTimeMillis()
+        );
+        repo.upsert(vipArea);
+        warpMod.refreshCacheAsync();
+
+        PlayerMock normal = server.addPlayer("NormalPlayer");
+        normal.teleport(new Location(world, 0.5, 64.0, 0.5));
+        assertTrue(WarpModule.checkWarpPermission(normal, market, false));
+        assertFalse(WarpModule.checkWarpPermission(normal, vipArea, false));
+        assertFalse(WarpModule.checkWarpPermission(normal, market, true));
+
+        // 赋予独立权限后允许前往
+        normal.addAttachment(plugin, "yess.warp.use.vip_lounge", true);
+        assertTrue(WarpModule.checkWarpPermission(normal, vipArea, false));
+        assertTrue(normal.performCommand("warp vip_lounge"));
+        assertEquals(80.5, normal.getLocation().getX(), 1e-6);
+
+        // 3. 跨服 sync_warp 与 delete_warp 同步缓存
+        ServerLocation remoteWarpLoc = new ServerLocation("survival-2", "resource", 10.5, 65.0, 10.5, 0f, 0f);
+        CrossServerMessage syncWarp = CrossServerMessage.builder("survival-2", ModuleIds.WARP, WarpModule.ACTION_SYNC_WARP)
+                .put("warpName", "resource_zone")
+                .put("location", remoteWarpLoc)
+                .put("description", "资源服采集区")
+                .put("permissionRequired", false)
+                .put("createdBy", "Admin2")
+                .put("updatedAt", System.currentTimeMillis())
+                .build();
+        fakeBus.deliverFromRemote(CrossServerService.busChannelForModule(ModuleIds.WARP), "survival-2", syncWarp.toJson());
+        assertTrue(warpMod.getCachedWarp("resource_zone").isPresent());
+        assertEquals("survival-2", warpMod.getCachedWarp("resource_zone").get().location().server());
+
+        CrossServerMessage delWarp = CrossServerMessage.builder("survival-2", ModuleIds.WARP, WarpModule.ACTION_DELETE_WARP)
+                .put("warpName", "resource_zone")
+                .build();
+        fakeBus.deliverFromRemote(CrossServerService.busChannelForModule(ModuleIds.WARP), "survival-2", delWarp.toJson());
+        assertTrue(warpMod.getCachedWarp("resource_zone").isEmpty());
+
+        // 4. /delwarp 删除地标
+        assertTrue(admin.performCommand("delwarp market"));
+        assertTrue(warpMod.getCachedWarp("market").isEmpty());
+        assertTrue(repo.findByName("market").isEmpty());
+    }
+
+    // =========================================================================
+    // 5. tpa 模块测试（状态机、防重复、过期清理、同服与跨服互传、tptoggle）
+    // =========================================================================
+
+    @Test
+    void tpaStateMachineSameServerAndCrossServerFlows() {
+        // 1. 纯状态机验证（重复防刷、多请求按最新/按名消费、超时过期）
+        TpaRequestManager mgr = new TpaRequestManager();
+        UUID aliceId = UUID.randomUUID();
+        UUID bobId = UUID.randomUUID();
+        UUID carolId = UUID.randomUUID();
+        long t0 = 1_000_000L;
+
+        TpaRequest r1 = new TpaRequest(UUID.randomUUID(), TpaRequest.Type.TPA,
+                aliceId, "Alice", "s1", bobId, "Bob", "s1", t0, t0 + 30_000L);
+        assertTrue(mgr.addIncoming(r1, t0));
+        assertFalse(mgr.addIncoming(r1, t0 + 1000L), "Duplicate request from same requester must be rejected");
+
+        TpaRequest r2 = new TpaRequest(UUID.randomUUID(), TpaRequest.Type.TPAHERE,
+                carolId, "Carol", "s2", bobId, "Bob", "s1", t0 + 2000L, t0 + 32_000L);
+        assertTrue(mgr.addIncoming(r2, t0 + 2000L));
+        assertEquals(List.of("Alice", "Carol"), mgr.matchPendingRequesterNames(bobId, "", t0 + 3000L));
+
+        // 不传名消费最新一条（Carol）
+        Optional<TpaRequest> latest = mgr.consumeIncoming(bobId, null, t0 + 3000L);
+        assertTrue(latest.isPresent());
+        assertEquals("Carol", latest.get().requesterName());
+
+        // 超时过期自动清理 Alice 的请求
+        List<TpaRequest> expired = mgr.pruneExpired(t0 + 40_000L);
+        assertEquals(1, expired.size());
+        assertEquals("Alice", expired.get(0).requesterName());
+        assertTrue(mgr.consumeIncoming(bobId, "Alice", t0 + 40_000L).isEmpty());
+
+        // 2. 启用模块并验证同服 /tpa + /tpaccept 与 /tptoggle
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.TPA));
+        TpaModule tpaMod = (TpaModule) plugin.moduleManager().getModule(ModuleIds.TPA).orElseThrow();
+        tpaMod.moduleConfig().set("teleport.warmup-seconds", 0);
+        tpaMod.moduleConfig().set("request-cooldown-seconds", 0);
+
+        prepareSafeSpot(world, 0, 64, 0);
+        prepareSafeSpot(world, 40, 70, 40);
+
+        PlayerMock sender = server.addPlayer("Requester");
+        PlayerMock receiver = server.addPlayer("Receiver");
+        sender.teleport(new Location(world, 0.5, 64.0, 0.5));
+        receiver.teleport(new Location(world, 40.5, 70.0, 40.5));
+
+        assertTrue(sender.performCommand("tpa Receiver"));
+        // 验证目标收到的提示包含可点击的 /tpaccept 与 /tpdeny 按钮
+        Component receivedMsg = receiver.nextComponentMessage();
+        assertNotNull(receivedMsg);
+        assertTrue(containsClickCommand(receivedMsg, "/tpaccept Requester"), "TPA prompt must contain clickable /tpaccept button");
+        assertTrue(containsClickCommand(receivedMsg, "/tpdeny Requester"), "TPA prompt must contain clickable /tpdeny button");
+
+        assertTrue(receiver.performCommand("tpaccept"));
+        assertEquals(40.5, sender.getLocation().getX(), 1e-6);
+        assertEquals(70.0, sender.getLocation().getY(), 1e-6);
+
+        // 3. /tptoggle 持久化与拦截 + 跨服同步
+        assertTrue(receiver.performCommand("tptoggle"));
+        assertTrue(tpaMod.isBlockingRequests(receiver.getUniqueId()));
+        assertTrue(plugin.storage().getPlayerFlagAsync(receiver.getUniqueId(), ModuleIds.TPA, "blocked", false).join());
+        assertTrue(sender.performCommand("tpa Receiver"));
+        assertTrue(tpaMod.requestManager().getPendingForTarget(receiver.getUniqueId(), System.currentTimeMillis()).isEmpty());
+        // 关闭免打扰
+        assertTrue(receiver.performCommand("tptoggle"));
+        assertFalse(tpaMod.isBlockingRequests(receiver.getUniqueId()));
+
+        // 4. 跨服收到远端 TPA 请求并在本服接受 -> 向远端发 accept_execute
+        UUID remoteReqUuid = UUID.randomUUID();
+        CrossServerMessage remoteJoin = CrossServerMessage.builder("survival-2", CrossServerService.CORE_MODULE, "player_join")
+                .put("uuid", remoteReqUuid)
+                .put("name", "RemoteAlice")
+                .put("server", "survival-2")
+                .build();
+        fakeBus.deliverFromRemote(CrossServerService.busChannelForModule(CrossServerService.CORE_MODULE), "survival-2", remoteJoin.toJson());
+
+        long now = System.currentTimeMillis();
+        CrossServerMessage remoteTpa = CrossServerMessage.builder("survival-2", ModuleIds.TPA, TpaModule.ACTION_REQUEST)
+                .targetServer("survival-1")
+                .put("requestId", UUID.randomUUID())
+                .put("type", "TPA")
+                .put("requesterUuid", remoteReqUuid)
+                .put("requesterName", "RemoteAlice")
+                .put("requesterServer", "survival-2")
+                .put("targetUuid", receiver.getUniqueId())
+                .put("targetName", receiver.getName())
+                .put("createdAt", now)
+                .put("expiresAt", now + 60_000L)
+                .build();
+        fakeBus.deliverFromRemote(CrossServerService.busChannelForModule(ModuleIds.TPA), "survival-2", remoteTpa.toJson());
+
+        assertEquals(1, tpaMod.requestManager().getPendingForTarget(receiver.getUniqueId(), now + 1000L).size());
+        fakeBus.published.clear();
+        assertTrue(receiver.performCommand("tpaccept RemoteAlice"));
+        assertTrue(fakeBus.published.stream().anyMatch(m -> m.channel.equals(CrossServerService.busChannelForModule(ModuleIds.TPA))
+                && m.payload.contains(TpaModule.ACTION_ACCEPT_EXECUTE)
+                && m.payload.contains(remoteReqUuid.toString())));
+    }
+
+    // =========================================================================
+    // 6. teleport 模块测试（子开关、/tp /tphere /tppos /top /back /rtp）
+    // =========================================================================
+
+    @Test
+    void teleportCommandsBackRecordingDeathPermAndSafeRtp() throws Exception {
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.TELEPORT));
+        TeleportModule tpMod = (TeleportModule) plugin.moduleManager().getModule(ModuleIds.TELEPORT).orElseThrow();
+        tpMod.moduleConfig().set("back.warmup-seconds", 0);
+        tpMod.moduleConfig().set("back.cooldown-seconds", 0);
+        tpMod.moduleConfig().set("rtp.warmup-seconds", 0);
+        tpMod.moduleConfig().set("rtp.cooldown-seconds", 0);
+        tpMod.moduleConfig().set("rtp.min-radius", 1);
+        tpMod.moduleConfig().set("rtp.max-radius", 4);
+        tpMod.moduleConfig().set("rtp.use-world-spawn-center", false);
+        tpMod.moduleConfig().set("rtp.center-x", 0.0);
+        tpMod.moduleConfig().set("rtp.center-z", 0.0);
+        tpMod.moduleConfig().set("rtp.respect-world-border", false);
+
+        // 准备地形用于 /tppos、/top、/back、/rtp
+        for (int x = -5; x <= 5; x++) {
+            for (int z = -5; z <= 5; z++) {
+                prepareSafeSpot(world, x, 64, z);
+            }
+        }
+        prepareSafeSpot(world, 20, 64, 20);
+        // 在 (20, 90, 20) 搭一块更高的平台测试 /top
+        world.getBlockAt(20, 89, 20).setType(Material.STONE);
+        world.getBlockAt(20, 90, 20).setType(Material.AIR);
+        world.getBlockAt(20, 91, 20).setType(Material.AIR);
+
+        // 1. BackLocationRepository CRUD 校验
+        BackLocationRepository backRepo = tpMod.backRepository();
+        UUID sampleId = UUID.randomUUID();
+        ServerLocation prevLoc = new ServerLocation("survival-2", "world", 12.5, 65.0, -8.5, 0f, 0f);
+        backRepo.upsert(new BackLocationRecord(sampleId, prevLoc, BackLocationRecord.REASON_DEATH, 5000L));
+        Optional<BackLocationRecord> loadedBack = backRepo.findByPlayer(sampleId);
+        assertTrue(loadedBack.isPresent());
+        assertTrue(loadedBack.get().isDeathLocation());
+        assertEquals(prevLoc, loadedBack.get().location());
+
+        // 2. /tppos 与 /top 与 /back 自动记录
+        PlayerMock admin = server.addPlayer("TpAdmin");
+        admin.setOp(true);
+        admin.teleport(new Location(world, 2.5, 64.0, 2.5));
+
+        assertTrue(admin.performCommand("tppos 20.5 64 20.5"));
+        assertEquals(20.5, admin.getLocation().getX(), 1e-6);
+        assertEquals(64.0, admin.getLocation().getY(), 1e-6);
+
+        // /tppos 前自动写入了 /back 记录
+        Optional<BackLocationRecord> recorded = backRepo.findByPlayer(admin.getUniqueId());
+        assertTrue(recorded.isPresent());
+        assertEquals(2.5, recorded.get().location().x(), 1e-6);
+
+        // /top 升顶至 Y=90
+        assertTrue(admin.performCommand("top"));
+        assertEquals(90.0, admin.getLocation().getY(), 1e-6);
+
+        // /back 返回升顶前的位置 (20.5, 64, 20.5)
+        assertTrue(admin.performCommand("back"));
+        assertEquals(64.0, admin.getLocation().getY(), 1e-6);
+
+        // 3. 死亡点返回权限 yess.teleport.back.death 校验
+        PlayerMock mortal = server.addPlayer("MortalPlayer");
+        mortal.teleport(new Location(world, 3.5, 64.0, 3.5));
+        PlayerDeathEvent deathEvent = new PlayerDeathEvent(mortal, null, List.of(), 0, (Component) null);
+        Bukkit.getPluginManager().callEvent(deathEvent);
+        mortal.teleport(new Location(world, 20.5, 64.0, 20.5));
+
+        // 无 yess.teleport.back.death 时拒绝返回死亡点
+        assertTrue(mortal.performCommand("back"));
+        assertEquals(20.5, mortal.getLocation().getX(), 1e-6);
+
+        // 赋予 yess.teleport.back.death 后成功返回死亡点
+        mortal.addAttachment(plugin, TeleportModule.PERM_BACK_DEATH, true);
+        assertTrue(mortal.performCommand("back"));
+        assertEquals(3.5, mortal.getLocation().getX(), 1e-6);
+
+        // 4. SafeRandomTeleportFinder 拒绝岩浆/水并识别安全石面，且 /rtp 成功落点
+        world.getBlockAt(100, 63, 100).setType(Material.LAVA);
+        world.getBlockAt(100, 64, 100).setType(Material.AIR);
+        world.getBlockAt(100, 65, 100).setType(Material.AIR);
+        assertFalse(SafeRandomTeleportFinder.isSafeLandingSpot(world, 100, 64, 100, true));
+
+        world.getBlockAt(101, 63, 101).setType(Material.OAK_LEAVES);
+        world.getBlockAt(101, 64, 101).setType(Material.AIR);
+        world.getBlockAt(101, 65, 101).setType(Material.AIR);
+        assertFalse(SafeRandomTeleportFinder.isSafeLandingSpot(world, 101, 64, 101, true));
+        assertTrue(SafeRandomTeleportFinder.isSafeLandingSpot(world, 101, 64, 101, false));
+
+        mortal.teleport(new Location(world, 20.5, 64.0, 20.5));
+        assertTrue(mortal.performCommand("rtp"));
+        // world.getChunkAtAsync 可能在后台线程池完成，等待异步探测落点完成
+        long rtpDeadline = System.currentTimeMillis() + 3000L;
+        while (Math.abs(mortal.getLocation().getX() - 20.5) < 1e-6 && System.currentTimeMillis() < rtpDeadline) {
+            Thread.sleep(10L);
+        }
+        // 落点位于 [-5, 5] 范围内且 Y=64
+        assertTrue(Math.abs(mortal.getLocation().getX()) <= 5.5,
+                "Expected RTP X within [-5.5, 5.5], got " + mortal.getLocation() + ", msg=" + mortal.nextMessage());
+        assertEquals(64.0, mortal.getLocation().getY(), 1e-6);
+
+        // 5. 独立子开关动态生效（关闭 rtp 后热重载注销命令）
+        tpMod.moduleConfig().set("features.rtp", false);
+        tpMod.saveModuleConfig();
+        assertTrue(plugin.reloadSingleModule(ModuleIds.TELEPORT));
+        assertFalse(plugin.ylib().getCommandManager().isRegistered("rtp"));
+        assertTrue(plugin.ylib().getCommandManager().isRegistered("back"));
+    }
+
+    // =========================================================================
+    // 辅助方法与内存总线桩
+    // =========================================================================
+
+    private static void prepareSafeSpot(World w, int x, int y, int z) {
+        w.getBlockAt(x, y - 1, z).setType(Material.STONE);
+        w.getBlockAt(x, y, z).setType(Material.AIR);
+        w.getBlockAt(x, y + 1, z).setType(Material.AIR);
+    }
+
+    private static boolean containsClickCommand(Component component, String expectedCommand) {
+        if (component.clickEvent() != null
+                && component.clickEvent().action() == ClickEvent.Action.RUN_COMMAND
+                && expectedCommand.equals(component.clickEvent().value())) {
+            return true;
+        }
+        for (Component child : component.children()) {
+            if (containsClickCommand(child, expectedCommand)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private record PublishedFrame(String channel, String payload) {
+    }
+
+    private static final class InMemoryCrossServerBus implements CrossServerBus {
+        private final String serverId;
+        private final Map<String, List<Consumer<BusMessage>>> listeners = new ConcurrentHashMap<>();
+        private final List<PublishedFrame> published = new CopyOnWriteArrayList<>();
+        private final AtomicBoolean running = new AtomicBoolean(false);
+
+        InMemoryCrossServerBus(String serverId) {
+            this.serverId = serverId;
+        }
+
+        void deliverFromRemote(String channel, String sourceServer, String payload) {
+            BusMessage msg = new BusMessage(channel, sourceServer, payload, System.currentTimeMillis());
+            List<Consumer<BusMessage>> list = listeners.get(channel);
+            if (list != null) {
+                for (Consumer<BusMessage> c : list) {
+                    c.accept(msg);
+                }
+            }
+        }
+
+        @Override
+        public @NotNull CrossServerMode getMode() {
+            return CrossServerMode.REDIS;
+        }
+
+        @Override
+        public @NotNull String getServerId() {
+            return serverId;
+        }
+
+        @Override
+        public @NotNull String describe() {
+            return "InMemoryCrossServerBus(" + serverId + ")";
+        }
+
+        @Override
+        public void start() {
+            running.set(true);
+        }
+
+        @Override
+        public boolean isRunning() {
+            return running.get();
+        }
+
+        @Override
+        public void publish(@NotNull String channel, @NotNull String payload) {
+            published.add(new PublishedFrame(channel, payload));
+        }
+
+        @Override
+        public @NotNull BusSubscription subscribe(@NotNull String channel, @NotNull Consumer<BusMessage> listener) {
+            listeners.computeIfAbsent(channel, k -> new CopyOnWriteArrayList<>()).add(listener);
+            AtomicBoolean active = new AtomicBoolean(true);
+            return new BusSubscription() {
+                @Override
+                public @NotNull String getChannel() {
+                    return channel;
+                }
+
+                @Override
+                public boolean isActive() {
+                    return active.get();
+                }
+
+                @Override
+                public void unsubscribe() {
+                    if (active.compareAndSet(true, false)) {
+                        List<Consumer<BusMessage>> list = listeners.get(channel);
+                        if (list != null) {
+                            list.remove(listener);
+                        }
+                    }
+                }
+
+                @Override
+                public void close() {
+                    unsubscribe();
+                }
+            };
+        }
+
+        @Override
+        public @NotNull BusSubscription subscribeAll(@NotNull Consumer<BusMessage> listener) {
+            return subscribe("*", listener);
+        }
+
+        @Override
+        public void close() {
+            running.set(false);
+            listeners.clear();
+        }
+    }
+}

@@ -1,0 +1,59 @@
+# ==============================================================================
+# YEss 模块配置：home（玩家之家）
+# ==============================================================================
+
+# 未拥有 yess.home.limit.<n> 或 yess.home.limit.unlimited 时的默认家数量上限
+default-limit: 3
+
+# 不传名称执行 /sethome 时的默认家名
+default-home-name: "home"
+
+# 家名称最大长度（1~64）
+max-name-length: 32
+
+# 是否允许同名覆盖更新已有家的坐标
+allow-overwrite: true
+
+# 拥有多个家且不传名称执行 /home 时的行为：
+#   list    - 展示可点击的家园列表
+#   default - 若存在 default-home-name 对应的家则直接传送，否则展示列表
+default-home-behavior: "list"
+
+# 拥有无上限权限时，PAPI %yess_home_max% 与列表上限的展示文本
+unlimited-display: "∞"
+
+# 禁止设置家的世界名列表（不区分大小写，拥有 yess.home.bypass-world 可忽略）
+disabled-worlds:
+  - "world_the_end"
+
+# 传送预热与冷却参数
+teleport:
+  # 传送前读条秒数（0 表示立即传送，yess.home.bypass-warmup 跳过）
+  warmup-seconds: 3
+  # 传送冷却秒数（0 表示无冷却，yess.home.bypass-cooldown 跳过）
+  cooldown-seconds: 5
+  # 读条期间移动是否取消
+  cancel-on-move: true
+  # 读条期间受伤是否取消
+  cancel-on-damage: true
+  # 是否启用安全落点检查
+  safe-location: true
+
+# 模块专属消息（MiniMessage 格式；省略 prefix 则自动继承核心前缀）
+messages:
+  created: "<green>已设置家 <aqua>{0}</aqua>：<gray>{1}</gray>"
+  updated: "<green>已更新家 <aqua>{0}</aqua> 的位置：<gray>{1}</gray>"
+  deleted: "<yellow>已删除家 <white>{0}</white>。"
+  not-found: "<red>未找到名为 <white>{0}</white> 的家。"
+  no-homes: "<yellow>你尚未设置任何家，请使用 <aqua>/sethome [名称]</aqua> 设置。"
+  other-no-homes: "<yellow>玩家 <white>{0}</white> 尚未设置任何家。"
+  already-exists: "<red>家 <white>{0}</white> 已存在，当前配置不允许直接覆盖。"
+  invalid-name: "<red>无效的家名称 <white>{0}</white>（仅支持中英文、数字、下划线与连字符）。"
+  world-disabled: "<red>当前世界 <white>{0}</white> 禁止设置家。"
+  limit-reached: "<red>你的家数量已达上限（<yellow>{0}/{1}</yellow>），请先删除旧家。"
+  cooldown: "<red>回家传送冷却中，请等待 <yellow>{0}</yellow> 秒后再试。"
+  list-header: "<dark_gray>========== <gradient:#38BDF8:#818CF8><bold>我的家 ({0}/{1})</bold></gradient> <dark_gray>=========="
+  list-header-other: "<dark_gray>========== <aqua>{0} 的家 ({1})</aqua> <dark_gray>=========="
+  list-entry: "<gray>• <click:run_command:'{6}'><hover:show_text:'点击传送到 {0} ({1}:{2})'><aqua><bold>{0}</bold></aqua> <green>[传送]</green></hover></click> <dark_gray>- <gray>{1}:{2} ({3}, {4}, {5})"
+  list-entry-other: "<gray>• <click:run_command:'{6}'><hover:show_text:'点击传送到 {0} ({1}:{2})'><aqua>{0}</aqua> <green>[传送]</green></hover></click> <dark_gray>- <gray>{1}:{2} ({3}, {4}, {5})"
+  list-footer: "<dark_gray>========================================="

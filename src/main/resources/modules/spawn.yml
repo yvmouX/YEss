@@ -1,0 +1,49 @@
+# ==============================================================================
+# YEss 模块配置：spawn（主城与重生点）
+# ==============================================================================
+
+# 是否启用全局跨服主城：
+#   true  - 全网所有子服共享同一个主城（使用 spawn-key，默认 "default"），/spawn 自动跨服传送
+#   false - 每个子服使用各自独立的主城（以 config.yml 中的 server-id 作为键）
+global-spawn: true
+
+# 全局主城键名（仅 global-spawn: true 时生效）
+spawn-key: "default"
+
+# 传送预热与冷却参数
+teleport:
+  # 传送前读条秒数（0 表示立即传送，yess.spawn.bypass-warmup 跳过）
+  warmup-seconds: 3
+  # 传送冷却秒数（0 表示无冷却，yess.spawn.bypass-cooldown 跳过）
+  cooldown-seconds: 5
+  # 读条期间移动是否取消
+  cancel-on-move: true
+  # 读条期间受伤是否取消
+  cancel-on-damage: true
+  # 是否启用安全落点检查
+  safe-location: true
+
+# 首次进入服务器自动传送主城
+first-join:
+  enabled: true
+  # 入服后延迟多少 tick 执行传送（确保客户端完成登录世界同步）
+  delay-ticks: 3
+
+# 每次入服自动传送主城（适合大厅服，拥有 yess.spawn.bypass-join 可跳过）
+join:
+  enabled: false
+
+# 死亡重生自动返回主城
+respawn:
+  enabled: true
+  # 若玩家设置了有效床或重生锚，是否优先尊重原版重生点
+  respect-bed-spawn: true
+
+# 模块专属消息（MiniMessage 格式；省略 prefix 则自动继承核心前缀）
+messages:
+  set-success-global: "<green>已设置全网全局主城位置：<aqua>{0}</aqua>"
+  set-success-local: "<green>已设置本服主城位置：<aqua>{0}</aqua>"
+  not-set: "<red>尚未设置主城出生点，请联系管理员使用 <yellow>/setspawn</yellow> 设置。"
+  cooldown: "<red>返回主城冷却中，请等待 <yellow>{0}</yellow> 秒后再试。"
+  teleported-other-sender: "<green>已将玩家 <white>{0}</white> 传送至主城。"
+  teleported-other-target: "<gray>你已被管理员 <white>{0}</white> 传送至主城。"

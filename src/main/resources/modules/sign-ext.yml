@@ -1,0 +1,64 @@
+# ==============================================================================
+# YEss 模块配置：sign-ext（彩色木牌与功能交互木牌）
+# 说明：
+#   - 零耦合设计：不硬依赖其他模块代码，可与第三方插件和平共存
+#   - 权限节点：
+#       yess.sign.color                     木牌使用传统 & / &#RRGGBB 颜色码
+#       yess.sign.minimessage               木牌使用 MiniMessage 安全格式标签
+#       yess.sign.create.<type>             创建指定功能木牌（warp/kit/spawn/heal/feed/trash/command/server）
+#       yess.sign.create.command.console    创建带 console: 前缀的控制台命令木牌（高危）
+#       yess.sign.use.<type>                右键激活指定功能木牌
+#       yess.sign.bypass.cooldown           忽略 [Heal]/[Feed] 木牌冷却
+# ==============================================================================
+
+# 独立子开关：按需自由开关彩色木牌与任意功能木牌
+features:
+  color-sign: true
+  minimessage-sign: true
+  warp: true
+  kit: true
+  spawn: true
+  heal: true
+  feed: true
+  trash: true
+  command: true
+  server: true
+
+# 所有功能木牌右键防手抖冷却（毫秒）
+click-cooldown-ms: 500
+
+# [Heal] 木牌参数
+heal:
+  cooldown-seconds: 30
+  clear-negative-effects: true
+  extinguish-fire: true
+
+# [Feed] 木牌参数
+feed:
+  cooldown-seconds: 30
+  saturation: 5.0
+
+# [Trash] 垃圾桶木牌参数
+trash:
+  title: "<dark_gray>垃圾桶 <gray>- 关闭后物品将销毁"
+  rows: 4
+
+# 功能木牌创建成功后的首行渲染样式（MiniMessage，纯文本须保持对应 [Tag]）
+headers:
+  warp: "<dark_blue><bold>[Warp]</bold></dark_blue>"
+  kit: "<dark_purple><bold>[Kit]</bold></dark_purple>"
+  spawn: "<dark_green><bold>[Spawn]</bold></dark_green>"
+  heal: "<red><bold>[Heal]</bold></red>"
+  feed: "<gold><bold>[Feed]</bold></gold>"
+  trash: "<dark_gray><bold>[Trash]</bold></dark_gray>"
+  command: "<dark_aqua><bold>[Command]</bold></dark_aqua>"
+  server: "<blue><bold>[Server]</bold></blue>"
+
+messages:
+  created: "<green>已成功创建功能木牌 <aqua>{0}</aqua>。"
+  create-missing-arg: "<red>创建 <white>{0}</white> 木牌失败：缺少必需的参数行（请检查第 2 行或命令内容）。"
+  invalid-sign: "<red>该 <white>{0}</white> 木牌参数不完整，无法激活。"
+  healed: "<green>你已恢复满血并清除了负面状态！"
+  fed: "<green>你的饱食度已完全恢复！"
+  server-connecting: "<gray>正在连接至目标服务器 <aqua>{0}</aqua>..."
+  server-connect-failed: "<red>连接目标服务器 <white>{0}</white> 失败，请确认代理通道可用。"

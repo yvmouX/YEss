@@ -1,0 +1,67 @@
+# ==============================================================================
+# YEss 模块配置：nick（跨服玩家昵称）
+# 说明：
+#   - 昵称数据持久化至核心表 {prefix}player_kv（namespace="nick", key="nickname"）
+#   - 权限节点：
+#       yess.nick.use          使用 /nick 修改自己的昵称
+#       yess.nick.others       使用 /nick <nickname|off> <player> 修改他人昵称
+#       yess.nick.color        允许在昵称中使用传统 & / &#RRGGBB 颜色码
+#       yess.nick.minimessage  允许在昵称中使用 MiniMessage 安全格式标签（颜色/渐变/彩虹/加粗等）
+#       yess.nick.realname     使用 /realname <query> 反查真实用户名
+#   - PlaceholderAPI 变量：%yess_nick%（无昵称回退原名）、%yess_nick_plain%
+# ==============================================================================
+
+validation:
+  # 昵称去除颜色代码与标签后的最小/最大可视字符长度
+  min-length: 2
+  max-length: 16
+  # 原始字符串（含颜色代码与 MiniMessage 标签）最大长度，防超长数据包攻击
+  max-raw-length: 64
+  # 去除格式后的纯文本正则白名单（默认允许中文、字母、数字、下划线与连字符）
+  allowed-pattern: "^[\\p{L}\\p{N}_\\-]+$"
+  # 敏感词黑名单（不区分大小写，子串命中即拦截）
+  blacklist:
+    - "admin"
+    - "owner"
+    - "op"
+    - "staff"
+    - "console"
+    - "server"
+    - "gm"
+    - "管理"
+    - "服主"
+  # 禁止冒充其他已知或在线玩家的真实用户名
+  prevent-impersonation: true
+  # 禁止与其他玩家当前已设置的昵称重名
+  prevent-duplicate: true
+
+display:
+  # 昵称显示前缀（如 "~" 或留空 ""）
+  prefix: ""
+  # 登录与改名时是否自动应用至 Player#displayName
+  apply-display-name: true
+  # 登录与改名时是否同步应用至玩家 Tab 列表名（Player#playerListName）
+  apply-tab-list-name: true
+
+messages:
+  usage-nick: "<yellow>用法：<white>/nick <昵称|off> [玩家]</white>"
+  usage-realname: "<yellow>用法：<white>/realname <关键词></white>"
+  set-self: "<green>你的昵称已设置为 <reset>{0}<green>。"
+  set-other: "<green>已将玩家 <white>{0}</white> 的昵称设置为 <reset>{1}<green>。"
+  set-by-other: "<gray>管理员 <white>{0}</white> 将你的昵称设置为 <reset>{1}<gray>。"
+  clear-self: "<yellow>已清除你的昵称，恢复为原始用户名。"
+  clear-other: "<yellow>已清除玩家 <white>{0}</white> 的昵称。"
+  clear-by-other: "<gray>管理员 <white>{0}</white> 清除了你的昵称。"
+  error-empty: "<red>昵称不能为空。"
+  error-raw-too-long: "<red>昵称原始长度过长（最多允许 <yellow>{0}</yellow> 个字符，含格式代码）。"
+  error-no-color-permission: "<red>你没有权限在昵称中使用颜色代码（需要 <yellow>yess.nick.color</yellow>）。"
+  error-no-minimessage-permission: "<red>你没有权限在昵称中使用 MiniMessage 标签（需要 <yellow>yess.nick.minimessage</yellow>）。"
+  error-too-short: "<red>昵称可视长度过短，至少需要 <yellow>{0}</yellow> 个字符。"
+  error-too-long: "<red>昵称可视长度过长，最多允许 <yellow>{0}</yellow> 个字符。"
+  error-invalid-chars: "<red>昵称包含不允许的字符，请仅使用合规字母、数字、中文或下划线。"
+  error-blacklisted: "<red>昵称包含禁用敏感词：<white>{0}</white>。"
+  impersonation: "<red>无法使用与玩家 <white>{0}</white> 相同的用户名作为昵称。"
+  duplicate-nick: "<red>昵称 <white>{0}</white> 已被其他玩家使用，请换一个。"
+  realname-not-found: "<yellow>未找到昵称或用户名匹配 <white>{0}</white> 的在线玩家。"
+  realname-header: "<dark_gray>========== <aqua>反查结果：{0} ({1} 人)</aqua> <dark_gray>=========="
+  realname-entry: "<gray>• <reset>{0} <dark_gray>→ <white>{1}</white> <dark_gray>(<gray>{2}</gray>)"

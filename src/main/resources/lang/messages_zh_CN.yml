@@ -1,0 +1,57 @@
+# ==============================================================================
+# YEss 核心语言文件（简体中文 - MiniMessage）
+# 说明：各功能模块的专属提示位于 plugins/YEss/modules/<模块ID>.yml 的 messages 节点下。
+# ==============================================================================
+
+prefix: "<dark_gray>[<gradient:#38BDF8:#818CF8><bold>YEss</bold></gradient><dark_gray>] <reset>"
+
+common:
+  no-permission: "<red>你没有权限执行该操作。"
+  player-only: "<red>该命令只能由在线玩家执行。"
+  player-not-found: "<red>找不到玩家 <white>{0}</white>。"
+  player-offline: "<red>玩家 <white>{0}</white> 当前不在线。"
+  invalid-number: "<red>无效的数字参数：<white>{0}</white>。"
+  invalid-args: "<red>参数格式错误，用法：<yellow>{0}</yellow>"
+  internal-error: "<red>执行操作时发生内部错误，请查看控制台日志。"
+  cooldown: "<red>操作冷却中，请等待 <yellow>{0}</yellow> 秒后再试。"
+  module-disabled: "<red>模块 <white>{0}</white> 当前未启用。"
+
+command:
+  help-header: "<dark_gray>========== <gradient:#38BDF8:#818CF8><bold>YEss v{0} 管理帮助</bold></gradient> <dark_gray>=========="
+  help-line: "<gray>• <aqua>{0}</aqua> <dark_gray>- <white>{1}</white>"
+  help-footer: "<dark_gray>========================================="
+  version: "<gray>YEss <aqua>v{0}</aqua> <dark_gray>| <gray>YLib <aqua>{1}</aqua> <dark_gray>| <gray>服务器 <white>{2}</white>"
+  status-header: "<dark_gray>========== <gradient:#38BDF8:#818CF8><bold>YEss 运行状态</bold></gradient> <dark_gray>=========="
+  status-server: "<gray>节点标识：<white>{0}</white> <dark_gray>| <gray>服务端核心：<aqua>{1}</aqua>"
+  status-storage: "<gray>存储引擎：<white>{0}</white>"
+  status-cross-server: "<gray>跨服总线：<white>{0}</white> <dark_gray>| <gray>全网在线：<green>{1}</green> 人"
+  status-modules: "<gray>已启模块：<green>{0}</green><gray> / <white>{1}</white>"
+  reload-core-success: "<green>已重载 YEss 核心配置、语言文件及所有已启用模块（耗时 <white>{0}ms</white>）。"
+  reload-module-success: "<green>已重载模块 <aqua>{0}</aqua>。"
+  reload-module-not-enabled: "<yellow>模块 <white>{0}</white> 当前未启用，无需重载。"
+  module-not-found: "<red>未找到模块 <white>{0}</white>，请使用 <yellow>/yess module list</yellow> 查看全部模块。"
+  module-list-header: "<dark_gray>========== <gradient:#38BDF8:#818CF8><bold>YEss 模块列表 ({0}/{1} 已启用)</bold></gradient> <dark_gray>=========="
+  module-list-entry-enabled: "<green>●</green> <white>{0}</white> <dark_gray>(<gray>{1}</gray>) <green>[已启用]</green>"
+  module-list-entry-disabled: "<red>○</red> <gray>{0}</gray> <dark_gray>(<gray>{1}</gray>) <red>[已关闭]</red>"
+  module-info-header: "<dark_gray>========== <aqua>模块详情：{0}</aqua> <dark_gray>=========="
+  module-info-line: "<gray>{0}：<white>{1}</white>"
+  module-enable-success: "<green>已成功启用模块 <aqua>{0}</aqua> 并写入 config.yml。"
+  module-enable-already: "<yellow>模块 <white>{0}</white> 已经处于启用状态。"
+  module-enable-failed: "<red>启用模块 <white>{0}</white> 失败：<gray>{1}</gray>"
+  module-disable-success: "<yellow>已停用模块 <aqua>{0}</aqua>（已自动清理命令、监听、任务与变量）并写入 config.yml。"
+  module-disable-already: "<yellow>模块 <white>{0}</white> 已经处于关闭状态。"
+  module-disable-failed: "<red>停用模块 <white>{0}</white> 失败：<gray>{1}</gray>"
+
+teleport:
+  warmup-start: "<gray>正在准备传送，请在 <yellow>{0}</yellow> 秒内保持静止..."
+  warmup-tick: "<yellow>传送倒计时：<white>{0}</white> 秒"
+  warmup-cancelled-move: "<red>检测到移动，已取消传送。"
+  warmup-cancelled-damage: "<red>检测到受到伤害，已取消传送。"
+  warmup-cancelled-other: "<red>传送已被取消。"
+  already-warming-up: "<red>你已经有一个正在进行的传送，请稍候。"
+  success: "<green>传送成功！"
+  failed: "<red>传送失败，目标位置不可达或世界未加载。"
+  unsafe-location: "<red>未能在目标附近找到安全的落点，传送已取消。"
+  cross-server-transfer: "<gray>正在跨服传送至服务器 <aqua>{0}</aqua>..."
+  cross-server-unavailable: "<red>目标位置位于其他服务器 <white>{0}</white>，但跨服功能未启用。"
+  cross-server-landed: "<green>跨服传送完成！"

@@ -1,0 +1,97 @@
+# ==============================================================================
+# YEss - 聊天频道与格式模块配置 (modules/chat.yml)
+# ==============================================================================
+# 说明：
+#   - 支持 MiniMessage 与传统 &/&#RRGGBB 色码，支持 PlaceholderAPI 变量（仅解析模板，防玩家注入）。
+#   - 权限节点：
+#       yess.chat.color           - 允许玩家在聊天中使用 & / &#RRGGBB 颜色码
+#       yess.chat.minimessage     - 允许玩家在聊天中使用 MiniMessage 富文本标签（安全子集）
+#       yess.chat.bypass-filter   - 免疫敏感词过滤
+#       yess.chat.bypass-cooldown - 免疫聊天冷却防刷屏
+#       yess.chat.clear           - 使用 /clearchat [-g] 清屏
+#       yess.chat.clear.bypass    - 清屏时跳过自己
+# ==============================================================================
+
+# 各子服显示名称映射（用于 {server_display} 与跨服公屏前缀；未配置时回退 server-id）
+server-display-names:
+  survival-1: "生存一区"
+  survival-2: "生存二区"
+  lobby: "大厅"
+
+# 聊天格式模板
+format:
+  enabled: true
+  # 默认聊天模板（可用占位符：{server}, {server_display}, {player}, {displayname}, {world}, {message}，以及 PAPI %...%）
+  default: "<dark_gray>[<aqua>{server_display}</aqua>] <white>{displayname}</white><dark_gray>: <reset>{message}"
+  # 按权限组覆盖格式（支持 Vault 主权限组 或 显式权限节点；priority 数值越大优先级越高）
+  groups:
+    admin:
+      priority: 100
+      permission: "yess.chat.group.admin"
+      format: "<dark_gray>[<red><bold>管理</bold></red>] <red>{displayname}</red><dark_gray>: <white>{message}"
+    vip:
+      priority: 50
+      permission: "yess.chat.group.vip"
+      format: "<dark_gray>[<gold>VIP</gold>] <yellow>{displayname}</yellow><dark_gray>: <white>{message}"
+
+# 敏感词过滤
+filter:
+  enabled: true
+  # 模式：REPLACE（替换掩码） | BLOCK（直接拦截发言）
+  mode: "REPLACE"
+  # REPLACE 模式使用的掩码字符或固定替换文本
+  replacement: "*"
+  # 单字符掩码时是否按命中词长度等长替换（true: bad -> ***；false: 固定替换为 replacement）
+  mask-length: true
+  # 忽略大小写
+  case-insensitive: true
+  # 敏感词列表（以 regex: 开头可写正则表达式，如 "regex:https?://\\S+"）
+  words:
+    - "傻逼"
+    - "草泥马"
+    - "nmsl"
+
+# 聊天冷却防刷屏
+cooldown:
+  enabled: true
+  # 两次发言最小间隔（秒，支持小数如 1.5；0 为关闭）
+  seconds: 1.5
+
+# @玩家提醒
+mention:
+  enabled: true
+  prefix: "@"
+  # 消息中高亮显示格式（可用 {name}）
+  format: "<yellow><bold>@{name}</bold></yellow>"
+  # 被提及时播放的提示音（留空则不播放）
+  sound: "entity.experience_orb.pickup"
+  sound-volume: 1.0
+  sound-pitch: 1.2
+  # 是否支持跨服 @ 其他子服的在线玩家
+  cross-server: true
+  # 是否允许 @ 自己触发提醒
+  allow-self: false
+  # 被提及时是否同时发送 ActionBar 提醒
+  notify-actionbar: true
+
+# 跨服公屏同步（需核心 config.yml 开启 cross-server.enabled）
+cross-server-chat:
+  enabled: true
+  # 远端服务器收到后展示的格式（可用 {rendered} 保留原服完整渲染，或用 {server}, {server_display}, {player}, {message} 自定义）
+  format: "<dark_gray>[<aqua>{server_display}</aqua>] {rendered}"
+  # 是否同步输出到接收端控制台
+  log-to-console: true
+
+# /clearchat 配置
+clear-chat:
+  lines: 100
+
+# 模块专属提示消息（MiniMessage，支持 {0}、{1} 占位符）
+messages:
+  cooldown: "<red>你发言太快了，请等待 <yellow>{0}</yellow> 秒后再试。"
+  blocked: "<red>你的消息包含敏感词，已被系统拦截。"
+  mention-actionbar: "<yellow><bold>{0}</bold></yellow> <gray>在聊天中提到了你！"
+  mention-cross-server-actionbar: "<yellow><bold>{0}</bold></yellow> <dark_gray>(<aqua>{1}</aqua>) <gray>在跨服聊天中提到了你！"
+  chat-cleared: "<gray>聊天记录已被 <aqua>{0}</aqua> 清空。"
+  chat-cleared-global: "<gray>全服聊天记录已被 <aqua>{0}</aqua> <dark_gray>(<white>{1}</white>) <gray>清空。"
+  cross-server-disabled: "<yellow>跨服通信未启用，本次清屏仅在当前服务器生效。"

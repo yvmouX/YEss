@@ -1,0 +1,57 @@
+# ==============================================================================
+# YEss 模块配置：player-info（玩家档案、全网在线列表与游玩时长排行）
+# ==============================================================================
+
+date-format: "yyyy-MM-dd HH:mm:ss"
+# 留空表示使用服务器默认时区（例如 Asia/Shanghai）
+timezone: ""
+
+whois:
+  # 向远端节点实时查询在线玩家详细状态（坐标/血量/延迟等）的等待超时（毫秒）
+  remote-query-timeout-ms: 1500
+
+list:
+  # 在本服玩家列表中隐藏对发送者不可见的隐身玩家（yess.info.list.vanished 可见全部）
+  respect-vanish: true
+  # 玩家名之间的分隔符
+  player-separator: ", "
+
+playtime:
+  # /playtime top 每页显示条数
+  top-page-size: 10
+  # /playtime top 最多允许查询的总名次
+  top-max-entries: 100
+
+messages:
+  seen-header: "<dark_gray>========== <aqua>玩家档案：{0}</aqua> <dark_gray>=========="
+  seen-status-online: "<gray>当前状态：<green>在线</green> <dark_gray>(<gray>所在服：<aqua>{0}</aqua></dark_gray>)"
+  seen-status-offline: "<gray>当前状态：<red>离线</red> <dark_gray>(<gray>已离线 <yellow>{0}</yellow>，最后所在服：<white>{1}</white></dark_gray>)"
+  seen-first-join: "<gray>首次入服：<white>{0}</white>"
+  seen-last-seen: "<gray>最后在线：<white>{0}</white>"
+  seen-playtime: "<gray>累计游玩：<yellow>{0}</yellow>"
+  seen-ip: "<gray>最近 IP：<white>{0}</white>"
+  seen-footer: "<dark_gray>========================================="
+
+  whois-header: "<dark_gray>========== <aqua>玩家详情：{0}</aqua> <dark_gray>=========="
+  whois-uuid: "<gray>UUID：<white>{0}</white>"
+  whois-server-online: "<gray>在线状态：<green>在线</green> <dark_gray>| <gray>当前子服：<aqua>{0}</aqua>"
+  whois-server-offline: "<gray>在线状态：<red>离线</red> <dark_gray>| <gray>最后子服：<white>{0}</white>"
+  whois-location: "<gray>所在位置：<white>{0}</white> <dark_gray>(<aqua>{1}, {2}, {3}</aqua>)</dark_gray>"
+  whois-vitals: "<gray>生命值：<red>{0}/{1}</red> <dark_gray>| <gray>饱食度：<gold>{2}/20</gold>"
+  whois-mode: "<gray>游戏模式：<yellow>{0}</yellow> <dark_gray>| <gray>飞行：<white>{1}</white> <dark_gray>| <gray>无敌：<white>{2}</white> <dark_gray>| <gray>延迟：<aqua>{3}ms</aqua>"
+  whois-playtime: "<gray>累计游玩：<yellow>{0}</yellow> <dark_gray>| <gray>首次入服：<white>{1}</white>"
+  whois-ip: "<gray>登录 IP：<white>{0}</white>"
+  whois-remote-fallback: "<gray>（未获取到远端实时位置，以上为全网基础档案）"
+  whois-footer: "<dark_gray>========================================="
+
+  list-header: "<dark_gray>========== <gradient:#38BDF8:#818CF8><bold>全网在线玩家 ({0} 人)</bold></gradient> <dark_gray>=========="
+  list-empty: "<gray>当前全网暂无在线玩家。"
+  list-server-line: "<aqua>[{0}]</aqua> <gray>({1}人)：<white>{2}</white>"
+  list-footer: "<dark_gray>========================================="
+
+  playtime-self: "<gray>你的累计游玩时长：<yellow>{0}</yellow>"
+  playtime-other: "<gray>玩家 <white>{0}</white> 的累计游玩时长：<yellow>{1}</yellow>"
+  playtime-top-header: "<dark_gray>========== <gold>游玩时长排行榜 (第 {0}/{1} 页)</gold> <dark_gray>=========="
+  playtime-top-entry: "<gold>#{0}</gold> <white>{1}</white> <dark_gray>- <yellow>{2}</yellow> <dark_gray>(<gray>{3}</gray>)"
+  playtime-top-empty: "<gray>暂无玩家游玩时长记录。"
+  playtime-top-footer: "<dark_gray>========================================="

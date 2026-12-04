@@ -1,12 +1,50 @@
 name: YEss
 version: '${version}'
-main: cn.yvmou.yess.Y
-api-version: '1.13'
+main: cn.yvmou.yess.YEssPlugin
+api-version: '1.21'
 prefix: YEss
 authors:
   - yvmoux
   - Findoutsider
-description: a basic plugin
-website: www.yvmou.cn
-softdepend: ["PlaceholderAPI"]
+website: https://www.yvmou.cn
 folia-supported: true
+description: 现代模块化跨服基础功能插件（18 个可选模块默认全关闭 / SQLite & MySQL / Redis & MySQL 轮询 & PluginMessage 跨服 / Paper & Folia & Canvas 线程安全，YLib ${ylibVersion}@${ylibCommit}）
+softdepend:
+  - PlaceholderAPI
+  - Vault
+libraries:
+  - org.xerial:sqlite-jdbc:3.49.1.0
+  - com.mysql:mysql-connector-j:9.2.0
+permissions:
+  yess.admin:
+    description: YEss 核心管理员全部权限
+    default: op
+    children:
+      yess.reload: true
+      yess.status: true
+      yess.module.list: true
+      yess.module.info: true
+      yess.module.manage: true
+      yess.teleport.bypass.warmup: true
+      yess.teleport.bypass.cooldown: true
+  yess.reload:
+    description: 重载 YEss 核心或指定模块配置
+    default: op
+  yess.status:
+    description: 查看 YEss 运行状态、存储与跨服信息
+    default: op
+  yess.module.list:
+    description: 查看全部模块列表及启用状态
+    default: op
+  yess.module.info:
+    description: 查看指定模块详细信息
+    default: op
+  yess.module.manage:
+    description: 运行时动态启用、停用或重载模块
+    default: op
+  yess.teleport.bypass.warmup:
+    description: 忽略传送前读条预热等待
+    default: op
+  yess.teleport.bypass.cooldown:
+    description: 忽略传送冷却时间
+    default: op

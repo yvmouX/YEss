@@ -1,0 +1,69 @@
+# ==============================================================================
+# YEss 模块配置：workbench（便携工作站与容器）
+# 说明：每个子功能均有独立开关，关闭的子功能绝不注册对应命令或事件监听，零冲突共存。
+# ==============================================================================
+
+features:
+  # /craft [player] 便携工作台
+  craft: true
+  # /ec [player] 便携末影箱
+  enderchest: true
+  # /anvil 便携铁砧
+  anvil: true
+  # /smithing 便携锻造台
+  smithing: true
+  # /grindstone 便携砂轮
+  grindstone: true
+  # /loom 便携织布机
+  loom: true
+  # /stonecutter 便携切石机
+  stonecutter: true
+  # /cartography 便携制图台
+  cartography: true
+  # /trash 便携垃圾桶
+  trash: true
+  # 手持潜影盒右键直开（防刷物品锁槽写回）
+  shulker-open: true
+
+enderchest:
+  # 当管理员执行 /ec <他人> 时的行为模式：
+  #   VIEW_TARGET     - 管理员自己打开查看/编辑目标玩家的末影箱（控制台执行时自动转为帮目标打开）
+  #   OPEN_FOR_TARGET - 为目标玩家弹出其自己的末影箱界面
+  others-mode: VIEW_TARGET
+  # 在 VIEW_TARGET 模式下，是否允许管理员直接修改他人末影箱内容（需同时拥有 yess.command.ec.others）
+  allow-edit-others: true
+
+trash:
+  # 垃圾桶容器行数（1~6 行，每行 9 格）
+  rows: 4
+  # 垃圾桶窗口标题（支持 MiniMessage）
+  title: "<dark_red><bold>垃圾桶</bold></dark_red> <dark_gray>(关闭后清空销毁)"
+
+shulker:
+  # 是否必须潜行（Shift）+ 右键才打开手持潜影盒
+  require-sneak: false
+  # 允许手持潜影盒对着空气右键直开
+  allow-air-click: true
+  # 允许潜行对着方块右键直开（避免误放潜影盒；未潜行对方块右键保持原版放置）
+  allow-block-click-while-sneaking: true
+  # 禁止在潜影盒 GUI 内放入其他潜影盒（防止嵌套）
+  prevent-nested-shulker: true
+  # 默认窗口标题（当潜影盒无自定义名称时使用）
+  default-title: "<dark_purple>便携潜影盒"
+  # 打开与关闭音效（使用 Minecraft 资源键格式如 block.shulker_box.open，同时兼容旧枚举名；留空禁用）
+  open-sound: "block.shulker_box.open"
+  close-sound: "block.shulker_box.close"
+
+messages:
+  opened-self: "<green>已为你打开 <aqua>{0}</aqua>。"
+  opened-for-other: "<green>已为玩家 <white>{0}</white> 打开 <aqua>{1}</aqua>。"
+  opened-by-other: "<gray>管理员 <white>{0}</white> 为你打开了 <aqua>{1}</aqua>。"
+  opened-other-enderchest: "<green>正在查看玩家 <white>{0}</white> 的末影箱。"
+  enderchest-readonly: "<yellow>当前配置仅允许只读查看他人末影箱。"
+  workbench-unsupported: "<red>当前服务端环境不支持打开便携 <white>{0}</white>。"
+  trash-cleared: "<gray>垃圾桶已关闭，放入的物品已永久销毁。"
+  shulker-locked-slot: "<red>潜影盒打开期间已锁定手持槽位，禁止移动或丢弃！"
+  shulker-nested-denied: "<red>不能将潜影盒放入另一个潜影盒中。"
+  shulker-invalid-stack: "<red>异常堆叠的潜影盒无法直接打开。"
+  shulker-already-open: "<yellow>你已经打开了一个便携潜影盒。"
+  shulker-sync-aborted: "<red>检测到潜影盒原槽位发生异常变更，已安全中止写回以防刷物品。"

@@ -1,0 +1,56 @@
+# ==============================================================================
+# YEss 模块配置：afk（挂机检测、保护与跨服状态同步）
+# ==============================================================================
+
+# 无操作超过多少秒自动进入挂机状态（<= 0 表示关闭自动进入，仅保留手动 /afk）
+timeout-seconds: 300
+
+# 后台异步扫描活跃时间戳的周期（秒）
+check-interval-seconds: 5
+
+detection:
+  # 方块位移是否视为活跃（解除挂机）
+  detect-move: true
+  # 视角转动（yaw/pitch 变化）是否视为活跃
+  detect-look: true
+  # 交互、聊天、命令、点击背包是否视为活跃
+  detect-interact: true
+  detect-chat: true
+  detect-command: true
+  detect-inventory: true
+
+protection:
+  # 挂机期间免疫一切伤害
+  prevent-damage: true
+  # 挂机期间免疫怪物仇恨锁定
+  prevent-mob-target: true
+  # 挂机期间取消实体碰撞体积防止被其他玩家/生物推动
+  prevent-push: true
+
+auto-kick:
+  # 是否开启长时间挂机自动踢出（拥有 yess.afk.bypass-kick 权限免疫）
+  enabled: false
+  # 无操作累计达到多少秒后自动踢出（应大于 timeout-seconds）
+  timeout-seconds: 900
+
+broadcast:
+  # 挂机状态变更时向本服广播
+  local: true
+  # 挂机状态变更时同步跨服广播
+  cross-server: false
+
+placeholder:
+  # %yess_afk_tag% 在玩家处于挂机状态时返回的标签文本（非挂机时返回空字符串）
+  tag: "[AFK]"
+
+messages:
+  afk-enter-broadcast: "<gray>* <white>{0}</white> <gray>暂时离开了。"
+  afk-enter-reason-broadcast: "<gray>* <white>{0}</white> <gray>暂时离开了：<yellow>{1}</yellow>"
+  afk-leave-broadcast: "<gray>* <white>{0}</white> <gray>回来了。"
+  afk-enter-cross-server: "<dark_gray>[<aqua>{0}</aqua>]</dark_gray> <gray>* <white>{1}</white> <gray>暂时离开了。"
+  afk-enter-reason-cross-server: "<dark_gray>[<aqua>{0}</aqua>]</dark_gray> <gray>* <white>{1}</white> <gray>暂时离开了：<yellow>{2}</yellow>"
+  afk-leave-cross-server: "<dark_gray>[<aqua>{0}</aqua>]</dark_gray> <gray>* <white>{1}</white> <gray>回来了。"
+  afk-self-enter: "<yellow>你已进入挂机状态。"
+  afk-self-enter-reason: "<yellow>你已进入挂机状态（原因：<white>{0}</white>）。"
+  afk-self-leave: "<green>欢迎回来，已取消挂机状态。"
+  kick-message: "<red>你因长时间挂机已被请离服务器。"

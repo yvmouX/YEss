@@ -1,70 +1,128 @@
-version: ${version}
+# ==============================================================================
+# YEss 核心配置文件
+# ==============================================================================
+# 设计原则：
+#   1. 高度模块化，全部 18 个功能模块默认关闭（false），不会抢占任何其他插件的命令与监听。
+#   2. 每个模块首次启用时，会在 plugins/YEss/modules/<模块ID>.yml 自动释放独立配置与自包含消息。
+#   3. 全面支持 Paper / Folia / Canvas 区域多线程、SQLite / MySQL 双存储、以及多模式跨服同步。
+# ==============================================================================
 
-# 该项的更改需要重启服务器才能生效
-registerCommand:
-  reload:
-    enable: true
-    alias: none
-    permission: yess.command.reload
-  help:
-    enable: true
-    alias: none
-    permission: yess.command.help
-  craft:
-    enable: true
-    alias: craft, c
-    permission: yess.command.craft
-  ec:
-    enable: true
-    alias: enderchest, ec
-    permission: yess.command.ec
-  glow:
-    enable: true
-    alias: glow
-    permission: yess.command.glow
-  gift:
-    enable: true
-    alias: gift
-    permission: yess.command.gift
-  team:
-    enable: true
-    alias: team
-    permission: yess.command.team
-  kick:
-    enable: true
-    alias: kick
-    permission: yess.command.kick
-  ban:
-    enable: true
-    alias: ban
-    permission: yess.command.ban
-# 存储类型: yaml, mysql 或 sqlite
+config-version: 2
+
+# 本服务器唯一标识（跨服模式必填，建议与 Velocity/BungeeCord 的 server 名称保持一致）
+server-id: "survival-1"
+
+# 核心语言设置（支持 zh_CN / en_US，对应 lang/messages_<lang>.yml）
+language:
+  default: "zh_CN"
+  use-client-locale: false
+
+# ------------------------------------------------------------------------------
+# 存储配置（SQLite / MySQL 双引擎无缝切换）
+# ------------------------------------------------------------------------------
 storage:
-  type: yaml # 目前仅支持yaml，填写其他类型无效
-
-  # MySQL配置 (当storage.type=mysql时使用)
+  # 可选值: sqlite | mysql
+  type: "sqlite"
+  # SQLite 数据库文件名（位于 plugins/YEss/ 下）
+  sqlite-file: "yess.db"
+  # 所有核心表与模块表的统一表前缀
+  table-prefix: "yess_"
+  # SQLite 锁等待超时（毫秒）
+  busy-timeout-ms: 5000
+  # MySQL 连接配置（当 type: mysql 时生效）
   mysql:
-    host: localhost
+    host: "127.0.0.1"
     port: 3306
-    database: minecraft
-    username: root
-    password: password
+    database: "minecraft"
+    username: "root"
+    password: ""
+    pool-size: 8
+    borrow-timeout-ms: 5000
+    parameters: "useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=UTC&createDatabaseIfNotExist=true&rewriteBatchedStatements=true"
 
-# 门
-portal:
-  world: spawn
-  command:
-    - multiverse-core:mv tp %player% afk
-  regionMin:
-    x: 43
-    y: 72
-    z: -2
-  regionMax:
-    x: 44
-    y: 78
-    z: 2
+# ------------------------------------------------------------------------------
+# 跨服通信配置
+# ------------------------------------------------------------------------------
+cross-server:
+  # 是否启用跨服同步（单服部署请保持 false）
+  enabled: false
+  # 传输模式:
+  #   none           - 仅本地，不跨服
+  #   redis          - 基于 Redis Pub/Sub（推荐，零延迟，需配置下方 redis 节点）
+  #   mysql_poll     - 基于 MySQL 轮询表（无 Redis 环境降级方案，需 storage.type 为 mysql）
+  #   plugin_message - 基于 Velocity/BungeeCord BungeeCord 转发通道（需至少有玩家在线）
+  transport: "none"
 
-disableNetherPortal:
-  - spawn
-  - afk
-  - arena
+  # Redis Pub/Sub 参数（transport: redis 时生效）
+  redis:
+    host: "127.0.0.1"
+    port: 6379
+    password: ""
+    database: 0
+    channel-prefix: "yess"
+
+  # MySQL 轮询参数（transport: mysql_poll 时生效）
+  mysql-poll:
+    poll-interval-ms: 1000
+    retention-seconds: 60
+
+  # 代理端通道参数（transport: plugin_message 及跨服切服 ProxyBridge 共用）
+  plugin-message:
+    sub-channel: "YEssSync"
+
+  # 全网在线玩家心跳同步周期（秒）与离线判定超时（秒）
+  heartbeat-interval-seconds: 10
+  player-timeout-seconds: 30
+
+  # 跨服传送落地票据有效期（秒）
+  teleport-ticket-ttl-seconds: 30
+
+# ------------------------------------------------------------------------------
+# 玩家档案与游玩时长统计配置
+# ------------------------------------------------------------------------------
+profile:
+  # 定时刷新在线玩家游玩时长落库的周期（秒）
+  playtime-flush-interval-seconds: 60
+
+# ------------------------------------------------------------------------------
+# 核心通用传送管线默认参数（供 spawn / home / warp / tpa / teleport 等模块复用）
+# ------------------------------------------------------------------------------
+teleport:
+  # 默认传送读条预热秒数（0 表示立即传送，拥有 yess.teleport.bypass.warmup 权限可跳过）
+  default-warmup-seconds: 0
+  # 读条期间移动超过 0.25 格是否取消传送
+  cancel-on-move: true
+  # 读条期间受到伤害是否取消传送
+  cancel-on-damage: true
+  # 是否默认启用安全落点检查
+  safe-location-check: true
+
+# ------------------------------------------------------------------------------
+# 模块总开关（全部默认 false；启用后可通过 /yess module enable|disable <id> 动态控制）
+# ------------------------------------------------------------------------------
+modules:
+  # ===== 传送组 (TeleportModuleGroup) =====
+  spawn: false             # 出生点（/setspawn /spawn，首登/重生传送）
+  home: false              # 玩家家园（/sethome /home /delhome /homes，跨服家）
+  warp: false              # 公共地标（/setwarp /warp /delwarp /warps，跨服地标）
+  tpa: false               # 传送请求（/tpa /tpahere /tpaccept /tpdeny /tptoggle，跨服请求）
+  teleport: false          # 传送工具（/tp /tphere /tppos /top /back /rtp 等）
+
+  # ===== 实用工具组 (UtilityModuleGroup) =====
+  workbench: false         # 便携工作台与功能容器（/craft /ec /anvil /smithing /stonecutter /loom /grindstone /cartography /trash）
+  player-utility: false    # 玩家实用工具（/glow /fly /speed /heal /feed /hat /nv /suicide /repair /gm 等）
+  player-info: false       # 玩家信息查询（/seen /whois /playtime /ping /list /near /coords 等）
+  kit: false               # 礼包系统（/gift /kit，GUI 编辑/预览、领取冷却与跨服限领）
+  afk: false               # 挂机检测（/afk，自动挂机状态与防护）
+
+  # ===== 社交通信组 (SocialModuleGroup) =====
+  chat: false              # 聊天频道与格式（多频道、MiniMessage/PAPI、跨服公屏）
+  private-message: false   # 私聊系统（/msg /r /ignore /msgtoggle /socialspy，跨服私聊）
+  announcement: false      # 定时公告与广播（/broadcast /announce toggle，跨服播报）
+  team: false              # 小队系统（/team，跨服组队、队内免伤、小队聊天与集结）
+
+  # ===== 管理与扩展组 (AdminModuleGroup) =====
+  nick: false              # 昵称管理（/nick /realname，跨服昵称同步）
+  sign-ext: false          # 木牌扩展（彩色/MiniMessage 木牌、右键编辑、交互功能木牌）
+  portal-region: false     # 区域传送门与维度传送门规则（区域触发指令/切服、分世界禁用下界/末地门）
+  moderation: false        # 轻量管理与处罚（/kick /ban /tempban /unban /mute /warn /freeze /vanish /invsee 等）

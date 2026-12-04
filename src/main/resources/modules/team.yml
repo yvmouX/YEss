@@ -1,0 +1,97 @@
+# ==============================================================================
+# YEss - UUID 跨服小队系统配置 (modules/team.yml)
+# ==============================================================================
+# 权限节点：
+#   yess.team.use        - 使用 /team 全部基础命令与 /tc 跨服小队聊天（默认所有人）
+#   yess.team.chat.color - 允许在小队聊天中使用 & / &#RRGGBB 颜色码
+# PAPI 占位符：
+#   %yess_team_name%     - 玩家当前所在小队名称（无小队时显示 papi.no-team）
+#   %yess_team_role%     - 玩家在小队中的职位（LEADER / MEMBER，可下方自定义）
+#   %yess_team_size%     - 玩家所在小队当前总人数（无小队时为 0）
+# ==============================================================================
+
+# 小队人数与名称限制
+max-size: 6
+name:
+  min-length: 2
+  max-length: 16
+  # 允许的小队名称正则（默认允许中英文、数字、下划线与连字符）
+  pattern: "^[A-Za-z0-9_\\u4e00-\\u9fa5-]+$"
+
+# 新建小队默认是否开启队内友伤（false = 默认队内免伤）
+default-friendly-fire: false
+
+# 队内免伤是否同时拦截己方驯服宠物（狼/猫等）与负面喷溅药水
+friendly-fire-protect-pets: true
+friendly-fire-protect-potions: true
+
+# 队内免伤 ActionBar 提示节流间隔（毫秒，防止连续攻击刷屏）
+friendly-fire-notice-cooldown-ms: 2000
+
+# 组队邀请有效期（秒）
+invite-expire-seconds: 60
+
+# PAPI 显示文本
+papi:
+  no-team: ""
+  no-role: ""
+  role-leader: "LEADER"
+  role-member: "MEMBER"
+
+# 小队聊天格式（{0}=队名, {1}=职位标识, {2}=发送者名, {3}=来源服务器, {4}=消息内容）
+messages:
+  team-chat-format: "<dark_gray>[<aqua>小队</aqua> <gray>{0}</gray><dark_gray>] <gold>{1}</gold><white>{2}</white><dark_gray>(<gray>{3}</gray>): <white>{4}"
+  role-badge-leader: "★"
+  role-badge-member: ""
+
+  help-header: "<dark_gray>========== <gradient:#38BDF8:#818CF8><bold>YEss 小队命令帮助</bold></gradient> <dark_gray>=========="
+  help-line: "<gray>• <aqua>{0}</aqua> <dark_gray>- <white>{1}</white>"
+  help-footer: "<dark_gray>========================================="
+
+  already-in-team: "<red>你已经在一个小队中了（<white>{0}</white>），请先离开或解散当前小队。"
+  not-in-team: "<red>你当前没有加入任何小队。"
+  not-leader: "<red>只有小队队长才能执行该操作。"
+  invalid-name: "<red>小队名称不合法：长度需在 <yellow>{0}~{1}</yellow> 个字符之间，且仅允许中英文、数字、下划线或连字符。"
+  name-taken: "<red>小队名称 <white>{0}</white> 已被占用，请换一个名称。"
+  team-not-found: "<red>未找到名为 <white>{0}</white> 的小队。"
+  team-full: "<red>小队人数已达上限（<yellow>{0}</yellow> 人）。"
+
+  created: "<green>成功创建小队 <aqua>{0}</aqua>！默认队内免伤：<white>{1}</white>。"
+  disbanded: "<yellow>小队 <aqua>{0}</aqua> 已被队长 <white>{1}</white> 解散。"
+
+  cannot-invite-self: "<red>你不能邀请自己。"
+  target-already-in-team: "<red>玩家 <white>{0}</white> 已经加入了一个小队。"
+  invite-sent: "<green>已向 <white>{0}</white> 发送加入小队 <aqua>{1}</aqua> 的邀请（<yellow>{2}</yellow> 秒内有效）。"
+  invite-received: "<gray>玩家 <white>{0}</white> 邀请你加入小队 <aqua>{1}</aqua>：<click:run_command:'/team accept {1}'><hover:show_text:'<green>点击接受组队邀请'><green><bold>[接受]</bold></green></hover></click> <click:run_command:'/team deny {1}'><hover:show_text:'<red>点击拒绝组队邀请'><red><bold>[拒绝]</bold></red></hover></click>"
+  no-pending-invite: "<red>你当前没有待处理的小队邀请。"
+  invite-not-found: "<red>未找到来自小队 <white>{0}</white> 的有效邀请（可能已过期）。"
+  invite-denied: "<yellow>你拒绝了加入小队 <aqua>{0}</aqua> 的邀请。"
+  invite-denied-notify: "<yellow>玩家 <white>{0}</white> 拒绝了你的组队邀请。"
+
+  joined: "<green>玩家 <white>{0}</white> 加入了小队 <aqua>{1}</aqua>！"
+  left: "<yellow>你已离开小队 <aqua>{0}</aqua>。"
+  member-left: "<yellow>成员 <white>{0}</white> 离开了小队。"
+  leader-must-transfer-or-disband: "<red>你是小队队长且队内仍有其他成员，请先使用 <yellow>/team promote <玩家></yellow> 转让队长，或使用 <yellow>/team disband</yellow> 解散小队。"
+
+  member-not-found: "<red>小队中不存在成员 <white>{0}</white>。"
+  cannot-kick-self: "<red>你不能踢出自己，如需退出请使用 <yellow>/team leave</yellow> 或 <yellow>/team disband</yellow>。"
+  kicked-notify-team: "<yellow>成员 <white>{0}</white> 已被队长移出小队。"
+  kicked-notify-target: "<red>你已被移出小队 <aqua>{0}</aqua>。"
+
+  cannot-promote-self: "<red>你已经是当前小队的队长了。"
+  promoted: "<gold>小队 <aqua>{0}</aqua> 的队长已由 <white>{1}</white> 转让给 <yellow>{2}</yellow>！"
+
+  ff-enabled: "<red>队内友伤已开启（队友之间可以互相造成伤害）。"
+  ff-disabled: "<green>队内友伤已关闭（全向队内免伤生效）。"
+  friendly-fire-blocked: "<yellow>队内免伤已开启，无法伤害队友！"
+
+  info-header: "<dark_gray>========== <aqua>小队信息：{0}</aqua> <dark_gray>=========="
+  info-leader: "<gray>队长：<gold>{0}</gold> <dark_gray>| <gray>成员：<white>{1}</white><gray>/<white>{2}</white> <dark_gray>| <gray>队内友伤：{3}"
+  info-members-header: "<gray>成员列表："
+  info-member-line: "<gray>• {0} <white>{1}</white> {2}"
+  info-online-tag: "<green>[在线:{0}]</green>"
+  info-offline-tag: "<dark_gray>[离线]</dark_gray>"
+  info-ff-on: "<red>开启</red>"
+  info-ff-off: "<green>关闭(免伤)</green>"
+  info-role-leader: "<gold>[队长]</gold>"
+  info-role-member: "<gray>[队员]</gray>"

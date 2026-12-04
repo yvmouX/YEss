@@ -1,0 +1,45 @@
+# ==============================================================================
+# YEss 模块配置：warp（公共地标）
+# ==============================================================================
+
+# 地标名称最大长度（1~64）
+max-name-length: 32
+
+# 是否全局强制启用独立地标权限 yess.warp.use.<地标名>
+# false 时仅对数据库中标记 permission_required=true 的地标校验独立权限
+per-warp-permission: false
+
+# 使用 /setwarp 创建新地标时，默认是否标记为需要独立权限
+default-permission-required: false
+
+# 未填写地标描述时的默认展示文本
+default-description: "公共地标"
+
+# 传送预热与冷却参数
+teleport:
+  # 传送前读条秒数（0 表示立即传送，yess.warp.bypass-warmup 跳过）
+  warmup-seconds: 3
+  # 传送冷却秒数（0 表示无冷却，yess.warp.bypass-cooldown 跳过）
+  cooldown-seconds: 5
+  # 读条期间移动是否取消
+  cancel-on-move: true
+  # 读条期间受伤是否取消
+  cancel-on-damage: true
+  # 是否启用安全落点检查
+  safe-location: true
+
+# 模块专属消息（MiniMessage 格式；省略 prefix 则自动继承核心前缀）
+messages:
+  created: "<green>已创建公共地标 <aqua>{0}</aqua>：<gray>{1}</gray>"
+  updated: "<green>已更新公共地标 <aqua>{0}</aqua>：<gray>{1}</gray>"
+  deleted: "<yellow>已删除公共地标 <white>{0}</white>。"
+  not-found: "<red>未找到名为 <white>{0}</white> 的公共地标。"
+  no-warps: "<yellow>当前没有可用的公共地标。"
+  no-warp-permission: "<red>你没有权限前往地标 <white>{0}</white>（需要权限 <yellow>yess.warp.use.{0}</yellow>）。"
+  invalid-name: "<red>无效的地标名称 <white>{0}</white>（仅支持中英文、数字、下划线与连字符）。"
+  cooldown: "<red>地标传送冷却中，请等待 <yellow>{0}</yellow> 秒后再试。"
+  teleported-other-sender: "<green>已将玩家 <white>{0}</white> 传送至地标 <aqua>{1}</aqua>。"
+  teleported-other-target: "<gray>你已被管理员 <white>{0}</white> 传送至地标 <aqua>{1}</aqua>。"
+  list-header: "<dark_gray>========== <gradient:#38BDF8:#818CF8><bold>公共地标 ({0})</bold></gradient> <dark_gray>=========="
+  list-entry: "<gray>• <click:run_command:'{4}'><hover:show_text:'点击传送到 {0} ({2}:{3})'><aqua><bold>{0}</bold></aqua> <green>[传送]</green></hover></click> <dark_gray>- <white>{1}</white> <dark_gray>(<gray>{2}:{3}</gray>)"
+  list-footer: "<dark_gray>========================================="

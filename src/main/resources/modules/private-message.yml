@@ -1,0 +1,62 @@
+# ==============================================================================
+# YEss - 跨服私聊、屏蔽与监控模块配置 (modules/private-message.yml)
+# ==============================================================================
+# 权限节点：
+#   yess.msg.use           - 使用 /msg (/tell, /w, /m, /whisper) 与 /r (/reply)（默认所有人）
+#   yess.msg.color         - 允许在私聊中使用 & / &#RRGGBB 颜色码
+#   yess.msg.ignore        - 使用 /ignore 与 /ignorelist（默认所有人）
+#   yess.msg.bypass-ignore - 无视目标的 /ignore 屏蔽与 /msgtoggle 拒收
+#   yess.msg.toggle        - 使用 /msgtoggle 切换拒收私聊（默认所有人）
+#   yess.msg.socialspy     - 使用 /socialspy (/spy) 实时跨服监控私聊（默认 OP）
+# PAPI 占位符：
+#   %yess_msg_toggle%      - 是否已开启拒收私聊（on / off）
+# ==============================================================================
+
+# 是否允许向自己发送私聊
+allow-self-message: false
+
+# 收到私聊时的提示音（留空则关闭）
+sound:
+  enabled: true
+  name: "entity.experience_orb.pickup"
+  volume: 0.8
+  pitch: 1.4
+
+# SocialSpy 是否同时输出到控制台
+socialspy-log-console: false
+
+# PAPI 显示文本
+papi:
+  toggle-on: "on"
+  toggle-off: "off"
+
+# 模块专属提示消息（MiniMessage，支持 {0}、{1}、{2} 占位符）
+messages:
+  # {0}=目标名, {1}=内容, {2}=目标所在服务器
+  format-sent: "<dark_gray>[<aqua>我</aqua> <gray>→</gray> <white>{0}</white><dark_gray>] <gray>{1}"
+  # {0}=发送者名, {1}=内容, {2}=发送者所在服务器
+  format-received: "<dark_gray>[<white>{0}</white> <gray>→</gray> <aqua>我</aqua><dark_gray>] <white>{1}"
+  # 跨服私聊格式（附加来源/目标子服标识）
+  format-sent-cross: "<dark_gray>[<aqua>我</aqua> <gray>→</gray> <white>{0}</white><dark_gray>@<aqua>{2}</aqua>] <gray>{1}"
+  format-received-cross: "<dark_gray>[<white>{0}</white><dark_gray>@<aqua>{2}</aqua> <gray>→</gray> <aqua>我</aqua><dark_gray>] <white>{1}"
+  # SocialSpy 监控格式：{0}=发送者, {1}=接收者, {2}=内容, {3}=来源服, {4}=目标服
+  socialspy-format: "<dark_gray>[<light_purple>SPY</light_purple>] <gray>{0}</gray><dark_gray>(<gray>{3}</gray>) <gray>→</gray> <gray>{1}</gray><dark_gray>(<gray>{4}</gray>): <white>{2}"
+
+  cannot-message-self: "<red>你不能给自己发送私聊。"
+  no-reply-target: "<red>你最近还没有收到或发送过私聊，无法快捷回复。"
+  target-toggled: "<red>玩家 <white>{0}</white> 已开启拒收私聊，无法送达。"
+  target-ignored: "<red>你无法向 <white>{0}</white> 发送私聊（对方已将你屏蔽）。"
+  cross-server-unavailable: "<red>目标玩家位于其他服务器，但跨服通信未启用。"
+
+  cannot-ignore-self: "<red>你不能屏蔽自己。"
+  ignore-added: "<yellow>已将玩家 <white>{0}</white> 加入屏蔽列表，你将不再收到对方的私聊。"
+  ignore-removed: "<green>已将玩家 <white>{0}</white> 移出屏蔽列表。"
+  ignore-list-empty: "<gray>你的屏蔽列表为空。"
+  ignore-list-header: "<dark_gray>========== <aqua>已屏蔽玩家 ({0})</aqua> <dark_gray>=========="
+  ignore-list-entry: "<gray>• <white>{0}</white>"
+
+  toggle-on: "<yellow>已开启拒收私聊，其他玩家将无法向你发送私聊。"
+  toggle-off: "<green>已关闭拒收私聊，现在可以正常接收私聊。"
+
+  socialspy-on: "<light_purple>已开启跨服私聊监控（SocialSpy）。"
+  socialspy-off: "<gray>已关闭跨服私聊监控（SocialSpy）。"

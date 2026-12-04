@@ -1,0 +1,54 @@
+# ==============================================================================
+# YEss 模块配置：kit（跨服礼包系统，数据库共享与跨服防重领）
+# ==============================================================================
+
+# 领取礼包时背包空间不足的处理策略：
+#   DROP   - 将多余物品安全掉落到玩家脚下（默认）
+#   REJECT - 拒绝领取且不消耗冷却与领取次数
+inventory-full-policy: DROP
+
+# 若为 true，领取每个礼包除了需要 yess.kit.use，还需满足礼包自定义权限（若未设置自定义权限则检查 yess.kit.claim.<礼包名>）
+require-per-kit-permission: false
+
+gui:
+  # 预览与编辑界面的行数（1~6 行，默认 6 行 = 54 格）
+  rows: 6
+  preview-title: "<dark_aqua>礼包预览：<white>{0}</white>"
+  editor-title: "<dark_green>编辑礼包：<white>{0}</white> <dark_gray>(关闭保存)"
+
+first-join:
+  # 是否自动发放标记为 first_join = true 的新手礼包（依托数据库 kit_claims 跨服严格去重）
+  enabled: true
+  # 玩家登录后延迟多少 tick 发放（默认 20 tick = 1 秒）
+  delay-ticks: 20
+
+messages:
+  usage: "<gray>用法：<yellow>/kit [list|get|preview|create|edit|delete|give|setcooldown|setmax|setfirstjoin]</yellow>"
+  invalid-name: "<red>礼包名称仅允许字母、数字、下划线和短横线（1~48 字符）。"
+  not-found: "<red>礼包 <white>{0}</white> 不存在。"
+  already-exists: "<red>礼包 <white>{0}</white> 已经存在。"
+  no-kit-permission: "<red>你没有权限领取礼包 <white>{0}</white>。"
+  empty-kit: "<yellow>礼包 <white>{0}</white> 当前没有任何物品。"
+  inventory-full-reject: "<red>你的背包空位不足（至少需要 <yellow>{0}</yellow> 格），无法领取礼包 <white>{1}</white>。"
+  cooldown: "<red>礼包 <white>{0}</white> 冷却中，还需等待 <yellow>{1}</yellow>。"
+  max-claims-reached: "<red>礼包 <white>{0}</white> 已达到最大领取次数上限（<yellow>{1}/{2}</yellow>）。"
+  claimed: "<green>成功领取礼包 <aqua>{0}</aqua>！"
+  claimed-dropped: "<green>成功领取礼包 <aqua>{0}</aqua>！（背包空间不足，部分物品已掉落至脚下）"
+  first-join-granted: "<green>欢迎加入服务器！已为你自动发放新手礼包 <aqua>{0}</aqua>。"
+  created: "<green>已创建礼包 <aqua>{0}</aqua>，请将礼包物品放入界面中，关闭窗口即可自动保存并跨服同步。"
+  created-console: "<green>已创建空礼包 <aqua>{0}</aqua>，请在游戏内使用 <yellow>/kit edit {0}</yellow> 放入物品。"
+  saved: "<green>已保存礼包 <aqua>{0}</aqua>（共 <yellow>{1}</yellow> 组物品）并同步至全网。"
+  deleted: "<yellow>已删除礼包 <white>{0}</white> 并同步至全网。"
+  given-sender: "<green>已向玩家 <white>{0}</white> 发放礼包 <aqua>{1}</aqua>。"
+  given-target: "<green>管理员 <white>{0}</white> 向你发放了礼包 <aqua>{1}</aqua>！"
+  cooldown-updated: "<green>已将礼包 <aqua>{0}</aqua> 的冷却时间设为 <yellow>{1}</yellow> 秒。"
+  max-claims-updated: "<green>已将礼包 <aqua>{0}</aqua> 的最大领取次数设为 <yellow>{1}</yellow>（0 表示无限制）。"
+  first-join-updated: "<green>已将礼包 <aqua>{0}</aqua> 的首次入服自动发放设为 <yellow>{1}</yellow>。"
+  list-header: "<dark_gray>========== <gradient:#38BDF8:#818CF8><bold>礼包列表 ({0})</bold></gradient> <dark_gray>=========="
+  list-empty: "<gray>当前暂无任何可用礼包。"
+  list-entry: "<gray>• <aqua>{0}</aqua> <dark_gray>({1}) {2} <click:run_command:'/kit preview {3}'><hover:show_text:'<gray>点击预览礼包内容'><yellow>[预览]</yellow></hover></click> <click:run_command:'/kit get {3}'><hover:show_text:'<gray>点击领取礼包'><green>[领取]</green></hover></click>"
+  list-status-ready: "<green>可领取</green>"
+  list-status-cooldown: "<yellow>冷却中 {0}</yellow>"
+  list-status-exhausted: "<red>已领完 ({0}/{1})</red>"
+  list-status-no-perm: "<dark_gray>无权限</dark_gray>"
+  list-footer: "<dark_gray>========================================="

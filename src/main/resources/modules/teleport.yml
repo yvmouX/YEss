@@ -1,0 +1,95 @@
+# ==============================================================================
+# YEss 模块配置：teleport（通用传送、返回与随机传送）
+# ==============================================================================
+
+# 独立子功能开关（关闭对应项后不会注册该命令，避免与其他插件冲突）
+features:
+  tp: true
+  tphere: true
+  tppos: true
+  top: true
+  back: true
+  rtp: true
+
+# /tppos 参数
+tppos:
+  # 是否自动修正到目标附近安全落点（false 则严格传送到输入的精确坐标）
+  safe-location: false
+
+# /back 返回系统参数
+back:
+  # 玩家死亡时是否自动记录死亡点供 /back 返回
+  record-on-death: true
+  # 执行 /back 传送时是否同时更新上次位置（允许二次 /back 来回切换）
+  record-on-back: true
+  # 返回死亡点时是否校验独立权限 yess.teleport.back.death
+  require-death-permission: true
+  # 读条预热秒数（yess.teleport.back.bypass-warmup 跳过）
+  warmup-seconds: 3
+  # 冷却秒数（yess.teleport.back.bypass-cooldown 跳过）
+  cooldown-seconds: 10
+  # 读条期间移动是否取消
+  cancel-on-move: true
+  # 读条期间受伤是否取消
+  cancel-on-damage: true
+  # 返回时是否进行安全落点检查
+  safe-location: true
+
+# /rtp 异步安全随机传送参数
+rtp:
+  # 允许使用 /rtp 的世界白名单（为空表示允许除黑名单外的所有世界）
+  world-whitelist: []
+  # 禁止使用 /rtp 的世界黑名单（不区分大小写）
+  world-blacklist:
+    - "world_the_end"
+  # 最小与最大随机半径（格）
+  min-radius: 100
+  max-radius: 2500
+  # 是否以目标世界出生点为随机中心（false 时使用下方 center-x / center-z）
+  use-world-spawn-center: true
+  center-x: 0.0
+  center-z: 0.0
+  # 是否遵守世界边界（WorldBorder）限制
+  respect-world-border: true
+  # 异步探测安全落点的最大重试次数
+  max-attempts: 12
+  # 允许的落点 Y 轴范围（下界自动截断在基岩顶下方）
+  min-y: -60
+  max-y: 310
+  # 是否避免落点落在树叶上
+  avoid-leaves: true
+  # 读条预热秒数（yess.teleport.rtp.bypass-warmup 跳过）
+  warmup-seconds: 3
+  # 随机传送冷却秒数（yess.teleport.rtp.bypass-cooldown 跳过）
+  cooldown-seconds: 60
+  # 读条期间移动是否取消
+  cancel-on-move: true
+  # 读条期间受伤是否取消
+  cancel-on-damage: true
+
+# 模块专属消息（MiniMessage 格式；省略 prefix 则自动继承核心前缀）
+messages:
+  tp:
+    cannot-self: "<red>你不能将玩家传送到其自身位置。"
+    self-success: "<green>已传送至玩家 <aqua>{0}</aqua> 身边。"
+    other-success: "<green>已将玩家 <white>{0}</white> 传送至 <aqua>{1}</aqua> 身边。"
+  tphere:
+    sender-success: "<green>已将玩家 <white>{0}</white> 传送至你身边。"
+    target-notified: "<gray>你已被管理员 <white>{0}</white> 传送至其身边。"
+  tppos:
+    success: "<green>已传送至坐标 <aqua>{0}</aqua>。"
+  top:
+    success: "<green>已升顶至高度 <aqua>Y={0}</aqua>。"
+    no-safe-spot: "<red>未能在当前垂直方向找到安全落点。"
+  back:
+    no-location: "<yellow>没有可返回的上一次位置记录。"
+    no-death-permission: "<red>你没有权限返回死亡点（需要权限 <yellow>yess.teleport.back.death</yellow>）。"
+    cooldown: "<red>返回传送冷却中，请等待 <yellow>{0}</yellow> 秒后再试。"
+  rtp:
+    searching: "<gray>正在世界 <aqua>{0}</aqua> 中异步搜寻安全落点，请稍候..."
+    already-searching: "<yellow>你正在进行一次随机传送探测，请勿重复操作。"
+    world-not-found: "<red>目标世界 <white>{0}</white> 未加载或不存在。"
+    world-disabled: "<red>当前世界 <white>{0}</white> 未开放随机传送。"
+    cooldown: "<red>随机传送冷却中，请等待 <yellow>{0}</yellow> 秒后再试。"
+    failed: "<red>多次探测均未找到安全落点，本次未消耗冷却，请稍后重试。"
+    success: "<green>随机传送完成！当前位置：<aqua>{0} ({1}, {2}, {3})</aqua>"

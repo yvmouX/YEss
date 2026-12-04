@@ -1,0 +1,168 @@
+# ==============================================================================
+# YEss 模块配置：player-utility（玩家状态与生存便利工具）
+# 说明：每个子功能均有独立开关，关闭的子功能绝不注册对应命令、监听或 PAPI 变量，
+#       便于与 SweetFlight 等专项插件零冲突共存。
+# ==============================================================================
+
+features:
+  # /glow [player] 永久发光切换（持久化 + 跨服同步 + %yess_glow_status%）
+  glow: true
+  # /nv [player] 夜视切换（持久化 + 跨服同步 + %yess_nv_status%）
+  night-vision: true
+  # /hat 将手中物品戴到头上
+  hat: true
+  # /heal [player] 满血+清负效+回饱食
+  heal: true
+  # /feed [player] 回满饱食度
+  feed: true
+  # /fly [player] 飞行切换（与 SweetFlight 共存时可设为 false）
+  fly: true
+  # /god [player] 无敌模式切换（拦截伤害 + 持久化跨服同步）
+  god: true
+  # /speed <1-10|reset> [player] 移动/飞行速度调节
+  speed: true
+  # /repair [hand|all] 修复手持或全身装备
+  repair: true
+  # /clear [player] 清空背包
+  clear: true
+  # /suicide 自杀脱困
+  suicide: true
+  # /ptime <day|night|ticks|reset> 个人时间
+  ptime: true
+  # /pweather <clear|rain|reset> 个人天气
+  pweather: true
+  # /ping [player] 查看网络延迟
+  ping: true
+  # /near [radius] 扫描附近玩家
+  near: true
+
+glow:
+  # 登录自动恢复发光时是否要求仍拥有 yess.command.glow 权限
+  require-permission-on-join: false
+
+night-vision:
+  # 登录自动恢复夜视时是否要求仍拥有 yess.utility.nv 权限
+  require-permission-on-join: false
+  # 玩家重生后是否自动重新赋予夜视效果
+  restore-on-respawn: true
+
+fly:
+  # 登录/切换世界自动恢复飞行时是否要求仍拥有 yess.utility.fly 权限
+  require-permission-on-join: true
+
+god:
+  # 登录自动恢复无敌时是否要求仍拥有 yess.utility.god 权限
+  require-permission-on-join: true
+  # 无敌状态下是否同时阻止饥饿度下降
+  prevent-hunger: true
+
+hat:
+  # 若手持物品数量大于 1，仅佩戴 1 个到头盔槽（false 则整组佩戴）
+  single-item-only: true
+  # 禁止作为帽子佩戴的材质黑名单
+  blacklist:
+    - BEDROCK
+    - BARRIER
+    - COMMAND_BLOCK
+    - REPEATING_COMMAND_BLOCK
+    - CHAIN_COMMAND_BLOCK
+    - STRUCTURE_BLOCK
+    - JIGSAW
+
+heal:
+  # /heal 冷却时间（秒，0 表示无冷却；yess.utility.heal.bypass-cooldown 免疫）
+  cooldown-seconds: 60
+  # 是否同时清除负面药水效果
+  clear-negative-effects: true
+  # 是否同时扑灭着火状态
+  extinguish-fire: true
+  # 是否同时恢复饱食度与饱和度
+  restore-food: true
+
+feed:
+  # /feed 冷却时间（秒，0 表示无冷却；yess.utility.feed.bypass-cooldown 免疫）
+  cooldown-seconds: 30
+  # 回复后的饱和度
+  saturation: 20.0
+
+repair:
+  # /repair 冷却时间（秒，0 表示无冷却；yess.utility.repair.bypass-cooldown 免疫）
+  cooldown-seconds: 120
+  # 禁止修复的物品材质黑名单
+  blacklist: []
+
+clear:
+  # /clear 是否一并清空盔甲槽
+  include-armor: true
+  # /clear 是否一并清空副手
+  include-offhand: true
+
+suicide:
+  # /suicide 冷却时间（秒，0 表示无冷却；yess.utility.suicide.bypass-cooldown 免疫）
+  cooldown-seconds: 30
+  # 是否全服广播自杀提示
+  broadcast: false
+
+near:
+  # 默认扫描半径（格）
+  default-radius: 200
+  # 最大允许扫描半径（格）
+  max-radius: 1000
+  # 是否隐藏对发送者不可见的隐身玩家
+  hide-vanished: true
+
+messages:
+  state-on: "<green>开启"
+  state-off: "<red>关闭"
+  glow-self: "<gray>发光效果已切换为：{0}"
+  glow-other: "<gray>已将玩家 <white>{0}</white> 的发光效果切换为：{1}"
+  nv-self: "<gray>夜视效果已切换为：{0}"
+  nv-other: "<gray>已将玩家 <white>{0}</white> 的夜视效果切换为：{1}"
+  fly-self: "<gray>飞行模式已切换为：{0}"
+  fly-other: "<gray>已将玩家 <white>{0}</white> 的飞行模式切换为：{1}"
+  god-self: "<gray>无敌模式已切换为：{0}"
+  god-other: "<gray>已将玩家 <white>{0}</white> 的无敌模式切换为：{1}"
+  hat-empty: "<red>请先在主手持有一个物品再使用 /hat。"
+  hat-blacklisted: "<red>物品 <white>{0}</white> 被禁止戴在头上。"
+  hat-cursed: "<red>你当前佩戴的头盔带有绑定诅咒，无法替换。"
+  hat-inventory-full: "<red>背包已满，无法收纳原有头盔。"
+  hat-success: "<green>已将手中的物品戴在头上！"
+  heal-self: "<green>你的生命值与状态已完全恢复！"
+  heal-other: "<green>已治愈玩家 <white>{0}</white>。"
+  heal-by-other: "<green>玩家 <white>{0}</white> 治愈了你。"
+  feed-self: "<green>你的饱食度已完全恢复！"
+  feed-other: "<green>已喂饱玩家 <white>{0}</white>。"
+  feed-by-other: "<green>玩家 <white>{0}</white> 恢复了你的饱食度。"
+  speed-invalid: "<red>速度值必须在 <yellow>1</yellow> 到 <yellow>10</yellow> 之间，或使用 <yellow>reset</yellow>。"
+  speed-set-self: "<green>已将你的 <aqua>{0}</aqua> 速度设为 <yellow>{1}</yellow>。"
+  speed-set-other: "<green>已将玩家 <white>{0}</white> 的 <aqua>{1}</aqua> 速度设为 <yellow>{2}</yellow>。"
+  speed-reset-self: "<green>已将你的移动与飞行速度重置为默认值。"
+  speed-reset-other: "<green>已重置玩家 <white>{0}</white> 的移动与飞行速度。"
+  speed-type-walk: "行走"
+  speed-type-fly: "飞行"
+  repair-hand-empty: "<red>请先在主手持有一件可修复的物品。"
+  repair-blacklisted: "<red>该材质物品被禁止通过命令修复。"
+  repair-not-needed: "<yellow>主手物品无需修复或不支持耐久度。"
+  repair-hand-success: "<green>已成功修复你主手的物品！"
+  repair-all-none: "<yellow>背包中没有需要修复的装备或工具。"
+  repair-all-success: "<green>已成功修复背包中共 <yellow>{0}</yellow> 件物品！"
+  clear-self: "<green>已清空你的背包。"
+  clear-other: "<green>已清空玩家 <white>{0}</white> 的背包。"
+  clear-by-other: "<yellow>管理员 <white>{0}</white> 清空了你的背包。"
+  suicide-self: "<gray>你选择了自我了断..."
+  suicide-broadcast: "<gray>玩家 <white>{0}</white> 选择了自我了断。"
+  ptime-invalid: "<red>无效时间参数，支持：<yellow>day / noon / sunset / night / midnight / 0-24000 / reset</yellow>。"
+  ptime-set-self: "<green>已将你的个人时间设为 <yellow>{0}</yellow>。"
+  ptime-set-other: "<green>已将玩家 <white>{0}</white> 的个人时间设为 <yellow>{1}</yellow>。"
+  ptime-reset-self: "<green>已恢复与服务器同步的世界时间。"
+  ptime-reset-other: "<green>已重置玩家 <white>{0}</white> 的个人时间。"
+  pweather-invalid: "<red>无效天气参数，支持：<yellow>clear / rain / reset</yellow>。"
+  pweather-set-self: "<green>已将你的个人天气设为 <yellow>{0}</yellow>。"
+  pweather-set-other: "<green>已将玩家 <white>{0}</white> 的个人天气设为 <yellow>{1}</yellow>。"
+  pweather-reset-self: "<green>已恢复与服务器同步的世界天气。"
+  pweather-reset-other: "<green>已重置玩家 <white>{0}</white> 的个人天气。"
+  ping-self: "<gray>你的当前延迟：<aqua>{0} ms</aqua>"
+  ping-other: "<gray>玩家 <white>{0}</white> 的当前延迟：<aqua>{1} ms</aqua>"
+  near-empty: "<gray>周围 <yellow>{0}</yellow> 格内没有其他玩家。"
+  near-result: "<gray>周围 <yellow>{0}</yellow> 格内的玩家（<green>{1}</green> 人）：<white>{2}</white>"
+  near-entry: "<white>{0}</white><gray>(<aqua>{1}m</aqua>)</gray>"

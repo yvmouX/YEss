@@ -1,0 +1,769 @@
+package cn.yvmou.yess.sync;
+
+import cn.yvmou.ylib.message.MessageService;
+import cn.yvmou.ylib.messaging.BusSubscription;
+import cn.yvmou.ylib.scheduler.UniversalScheduler;
+import cn.yvmou.ylib.scheduler.UniversalTask;
+import cn.yvmou.yess.core.CoreConfig;
+import cn.yvmou.yess.core.PendingTeleport;
+import cn.yvmou.yess.core.ServerLocation;
+import cn.yvmou.yess.storage.StorageManager;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.sql.SQLException;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Supplier;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * 统一跨服与同服安全异步传送管线（100% 遵循 Folia/Canvas 实体与区域线程模型）。
+ * <p>
+ * 能力覆盖：
+ * <ul>
+ *     <li>同服传送：实体线程读条预热、移动/受伤取消、同区块区域线程安全落点检测、{@link UniversalScheduler#teleportAsync} 异步落地。</li>
+ *     <li>跨服传送：读条完成后写入 {@code {prefix}pending_teleports} 票据并通过 {@code ProxyBridge.connect} 切服，
+ *         玩家登入目标服时原子领取票据并落地至精确坐标。</li>
+ *     <li>跨服寻人传送：{@link #teleportToPlayer(Player, UUID, TeleportOptions)} 自动通过跨服消息查询目标玩家实时坐标并执行传送。</li>
+ *     <li>生命周期钩子：支持模块注册 {@link PreTeleportHook}（如 {@code teleport} 模块记录 {@code /back}）与 {@link PostTeleportHook}。</li>
+ * </ul>
+ * </p>
+ */
+public final class CrossServerTeleportService implements Listener {
+
+    public static final String PERM_BYPASS_WARMUP = "yess.teleport.bypass.warmup";
+    private static final double MOVE_CANCEL_DISTANCE_SQ = 0.25 * 0.25;
+    private static final String ACTION_LOCATE_REQ = "tp_locate_req";
+    private static final String ACTION_LOCATE_RES = "tp_locate_res";
+
+    private static final Set<Material> HAZARDOUS_MATERIALS = Set.of(
+            Material.LAVA,
+            Material.FIRE,
+            Material.SOUL_FIRE,
+            Material.MAGMA_BLOCK,
+            Material.CACTUS,
+            Material.CAMPFIRE,
+            Material.SOUL_CAMPFIRE,
+            Material.SWEET_BERRY_BUSH,
+            Material.POWDER_SNOW,
+            Material.POINTED_DRIPSTONE,
+            Material.WITHER_ROSE
+    );
+
+    public enum TeleportResult {
+        SUCCESS,
+        TRANSFERRED_CROSS_SERVER,
+        CANCELLED_MOVE,
+        CANCELLED_DAMAGE,
+        CANCELLED_QUIT,
+        CANCELLED_REPLACED,
+        ALREADY_WARMING_UP,
+        WORLD_NOT_FOUND,
+        UNSAFE_LOCATION,
+        CROSS_SERVER_UNAVAILABLE,
+        TARGET_OFFLINE,
+        FAILED
+    }
+
+    @FunctionalInterface
+    public interface PreTeleportHook {
+        void beforeTeleport(@NotNull Player player, @NotNull ServerLocation from, @NotNull ServerLocation to, @Nullable String reason);
+    }
+
+    @FunctionalInterface
+    public interface PostTeleportHook {
+        void afterTeleport(@NotNull Player player, @NotNull ServerLocation to, @Nullable String reason);
+    }
+
+    private final StorageManager storage;
+    private final CrossServerService crossServer;
+    private final NetworkPlayerTracker playerTracker;
+    private final UniversalScheduler scheduler;
+    private final MessageService messages;
+    private final Supplier<CoreConfig> configSupplier;
+    private final Logger logger;
+
+    private final Map<UUID, WarmupSession> activeWarmups = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<Optional<ServerLocation>>> pendingLocateQueries = new ConcurrentHashMap<>();
+    private final List<PreTeleportHook> preHooks = new CopyOnWriteArrayList<>();
+    private final List<PostTeleportHook> postHooks = new CopyOnWriteArrayList<>();
+
+    private volatile BusSubscription locateReqSub;
+    private volatile BusSubscription locateResSub;
+    private volatile UniversalTask purgeTask;
+
+    public CrossServerTeleportService(
+            @NotNull StorageManager storage,
+            @NotNull CrossServerService crossServer,
+            @NotNull NetworkPlayerTracker playerTracker,
+            @NotNull UniversalScheduler scheduler,
+            @NotNull MessageService messages,
+            @NotNull Supplier<CoreConfig> configSupplier,
+            @NotNull Logger logger
+    ) {
+        this.storage = Objects.requireNonNull(storage, "storage must not be null");
+        this.crossServer = Objects.requireNonNull(crossServer, "crossServer must not be null");
+        this.playerTracker = Objects.requireNonNull(playerTracker, "playerTracker must not be null");
+        this.scheduler = Objects.requireNonNull(scheduler, "scheduler must not be null");
+        this.messages = Objects.requireNonNull(messages, "messages must not be null");
+        this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier must not be null");
+        this.logger = Objects.requireNonNull(logger, "logger must not be null");
+    }
+
+    public void start() {
+        locateReqSub = crossServer.subscribe(CrossServerService.CORE_MODULE, ACTION_LOCATE_REQ, this::handleLocateRequest);
+        locateResSub = crossServer.subscribe(CrossServerService.CORE_MODULE, ACTION_LOCATE_RES, this::handleLocateResponse);
+        // 每 60 秒清理一次过期的跨服传送票据
+        purgeTask = scheduler.runTimerAsync(() -> {
+            try {
+                storage.purgeExpiredPendingTeleports(System.currentTimeMillis());
+            } catch (SQLException ex) {
+                logger.log(Level.WARNING, "清理过期跨服传送票据失败", ex);
+            }
+        }, 1200L, 1200L);
+    }
+
+    public void shutdown() {
+        if (purgeTask != null) {
+            purgeTask.cancel();
+            purgeTask = null;
+        }
+        if (locateReqSub != null) {
+            locateReqSub.unsubscribe();
+            locateReqSub = null;
+        }
+        if (locateResSub != null) {
+            locateResSub.unsubscribe();
+            locateResSub = null;
+        }
+        for (UUID uuid : activeWarmups.keySet()) {
+            cancelWarmup(uuid, TeleportResult.FAILED);
+        }
+        activeWarmups.clear();
+        for (CompletableFuture<Optional<ServerLocation>> f : pendingLocateQueries.values()) {
+            f.complete(Optional.empty());
+        }
+        pendingLocateQueries.clear();
+        preHooks.clear();
+        postHooks.clear();
+    }
+
+    // ==================== 钩子注册 ====================
+
+    @NotNull
+    public AutoCloseable registerPreTeleportHook(@NotNull PreTeleportHook hook) {
+        Objects.requireNonNull(hook, "hook must not be null");
+        preHooks.add(hook);
+        return () -> preHooks.remove(hook);
+    }
+
+    @NotNull
+    public AutoCloseable registerPostTeleportHook(@NotNull PostTeleportHook hook) {
+        Objects.requireNonNull(hook, "hook must not be null");
+        postHooks.add(hook);
+        return () -> postHooks.remove(hook);
+    }
+
+    // ==================== 公开传送 API ====================
+
+    @NotNull
+    public CompletableFuture<TeleportResult> teleport(@NotNull Player player, @NotNull ServerLocation destination) {
+        return teleport(player, destination, TeleportOptions.defaults());
+    }
+
+    @NotNull
+    public CompletableFuture<TeleportResult> teleport(
+            @NotNull Player player,
+            @NotNull Location localDestination,
+            @NotNull TeleportOptions options
+    ) {
+        ServerLocation serverLoc = ServerLocation.fromBukkit(configSupplier.get().serverId(), localDestination);
+        return teleport(player, serverLoc, options);
+    }
+
+    @NotNull
+    public CompletableFuture<TeleportResult> teleport(
+            @NotNull Player player,
+            @NotNull ServerLocation destination,
+            @NotNull TeleportOptions options
+    ) {
+        Objects.requireNonNull(player, "player must not be null");
+        Objects.requireNonNull(destination, "destination must not be null");
+        Objects.requireNonNull(options, "options must not be null");
+
+        CoreConfig cfg = configSupplier.get();
+        boolean sameServer = destination.isSameServer(cfg.serverId());
+        if (!sameServer && !crossServer.isEnabled()) {
+            if (!options.silent()) {
+                messages.send(player, "teleport.cross-server-unavailable", destination.server());
+            }
+            return CompletableFuture.completedFuture(TeleportResult.CROSS_SERVER_UNAVAILABLE);
+        }
+
+        UUID uuid = player.getUniqueId();
+        if (activeWarmups.containsKey(uuid)) {
+            if (!options.silent()) {
+                messages.send(player, "teleport.already-warming-up");
+            }
+            return CompletableFuture.completedFuture(TeleportResult.ALREADY_WARMING_UP);
+        }
+
+        int warmupSec = options.warmupSeconds() != null
+                ? options.warmupSeconds()
+                : cfg.teleport().defaultWarmupSeconds();
+        boolean bypass = options.bypassWarmup() || player.hasPermission(PERM_BYPASS_WARMUP);
+        if (bypass || warmupSec <= 0) {
+            return executeTeleportNow(player, destination, options);
+        }
+
+        boolean cancelOnMove = options.cancelOnMove() != null ? options.cancelOnMove() : cfg.teleport().cancelOnMove();
+        boolean cancelOnDamage = options.cancelOnDamage() != null ? options.cancelOnDamage() : cfg.teleport().cancelOnDamage();
+
+        CompletableFuture<TeleportResult> resultFuture = new CompletableFuture<>();
+        WarmupSession session = new WarmupSession(
+                player, destination, options, warmupSec * 20, cancelOnMove, cancelOnDamage, resultFuture
+        );
+        if (activeWarmups.putIfAbsent(uuid, session) != null) {
+            if (!options.silent()) {
+                messages.send(player, "teleport.already-warming-up");
+            }
+            return CompletableFuture.completedFuture(TeleportResult.ALREADY_WARMING_UP);
+        }
+
+        // 在玩家实体线程启动读条，100% Folia/Canvas 线程安全
+        scheduler.runTask(player, () -> {
+            if (activeWarmups.get(uuid) != session) {
+                return;
+            }
+            if (!player.isOnline()) {
+                cancelWarmup(uuid, TeleportResult.CANCELLED_QUIT);
+                return;
+            }
+            session.origin = player.getLocation().clone();
+            if (!options.silent()) {
+                messages.send(player, "teleport.warmup-start", warmupSec);
+                messages.sendActionBar(player, "teleport.warmup-tick", warmupSec);
+            }
+            final int checkInterval = 5;
+            session.task = scheduler.runTimer(player, () -> {
+                if (activeWarmups.get(uuid) != session) {
+                    session.cancelTask();
+                    return;
+                }
+                if (!player.isOnline()) {
+                    cancelWarmup(uuid, TeleportResult.CANCELLED_QUIT);
+                    return;
+                }
+                if (session.cancelOnMove && hasMoved(session.origin, player.getLocation())) {
+                    cancelWarmup(uuid, TeleportResult.CANCELLED_MOVE);
+                    return;
+                }
+                session.remainingTicks -= checkInterval;
+                if (session.remainingTicks <= 0) {
+                    if (activeWarmups.remove(uuid, session)) {
+                        session.cancelTask();
+                        executeTeleportNow(player, destination, options).whenComplete((res, err) -> {
+                            if (err != null) {
+                                resultFuture.complete(TeleportResult.FAILED);
+                            } else {
+                                resultFuture.complete(res);
+                            }
+                        });
+                    }
+                    return;
+                }
+                int secLeft = (session.remainingTicks + 19) / 20;
+                if (secLeft != session.lastDisplayedSecond) {
+                    session.lastDisplayedSecond = secLeft;
+                    if (!options.silent()) {
+                        messages.sendActionBar(player, "teleport.warmup-tick", secLeft);
+                    }
+                }
+            }, checkInterval, () -> cancelWarmup(uuid, TeleportResult.CANCELLED_QUIT), checkInterval);
+        });
+
+        return resultFuture;
+    }
+
+    /**
+     * 传送到指定在线玩家身边（自动兼容同服与跨服）。
+     */
+    @NotNull
+    public CompletableFuture<TeleportResult> teleportToPlayer(
+            @NotNull Player player,
+            @NotNull UUID targetUuid,
+            @NotNull TeleportOptions options
+    ) {
+        Player localTarget = Bukkit.getPlayer(targetUuid);
+        if (localTarget != null && localTarget.isOnline()) {
+            CompletableFuture<TeleportResult> future = new CompletableFuture<>();
+            // 切换到目标玩家所在实体线程安全读取坐标
+            scheduler.runTask(localTarget, () -> {
+                if (!localTarget.isOnline()) {
+                    future.complete(TeleportResult.TARGET_OFFLINE);
+                    return;
+                }
+                ServerLocation targetLoc = ServerLocation.fromBukkit(configSupplier.get().serverId(), localTarget.getLocation());
+                teleport(player, targetLoc, options).whenComplete((res, err) -> {
+                    if (err != null) future.complete(TeleportResult.FAILED);
+                    else future.complete(res);
+                });
+            });
+            return future;
+        }
+
+        Optional<String> remoteServer = playerTracker.getPlayerServer(targetUuid);
+        if (remoteServer.isEmpty() || !crossServer.isEnabled()) {
+            return CompletableFuture.completedFuture(TeleportResult.TARGET_OFFLINE);
+        }
+
+        return locateRemotePlayer(remoteServer.get(), targetUuid).thenCompose(optLoc -> {
+            if (optLoc.isEmpty()) {
+                return CompletableFuture.completedFuture(TeleportResult.TARGET_OFFLINE);
+            }
+            return teleport(player, optLoc.get(), options);
+        });
+    }
+
+    /**
+     * 跨服查询远端在线玩家的实时位置（最多等待 3 秒）。
+     */
+    @NotNull
+    public CompletableFuture<Optional<ServerLocation>> locateRemotePlayer(@NotNull String targetServer, @NotNull UUID targetUuid) {
+        if (!crossServer.isEnabled()) {
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
+        String queryId = UUID.randomUUID().toString();
+        CompletableFuture<Optional<ServerLocation>> future = new CompletableFuture<>();
+        pendingLocateQueries.put(queryId, future);
+
+        crossServer.publishTo(targetServer, CrossServerService.CORE_MODULE, ACTION_LOCATE_REQ, b -> b
+                .put("queryId", queryId)
+                .put("targetUuid", targetUuid));
+
+        scheduler.runLaterAsync(() -> {
+            CompletableFuture<Optional<ServerLocation>> removed = pendingLocateQueries.remove(queryId);
+            if (removed != null && !removed.isDone()) {
+                removed.complete(Optional.empty());
+            }
+        }, 60L);
+
+        return future;
+    }
+
+    public boolean isWarmingUp(@NotNull UUID playerUuid) {
+        return activeWarmups.containsKey(playerUuid);
+    }
+
+    public boolean cancelWarmup(@NotNull UUID playerUuid, @NotNull TeleportResult reason) {
+        WarmupSession session = activeWarmups.remove(playerUuid);
+        if (session == null) {
+            return false;
+        }
+        session.cancelTask();
+        if (!session.options.silent() && session.player.isOnline()) {
+            String key = switch (reason) {
+                case CANCELLED_MOVE -> "teleport.warmup-cancelled-move";
+                case CANCELLED_DAMAGE -> "teleport.warmup-cancelled-damage";
+                default -> "teleport.warmup-cancelled-other";
+            };
+            messages.send(session.player, key);
+        }
+        session.future.complete(reason);
+        return true;
+    }
+
+    // ==================== 事件监听（取消判定 + 跨服落地） ====================
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlayerDamage(EntityDamageEvent event) {
+        if (!(event.getEntity() instanceof Player player)) {
+            return;
+        }
+        WarmupSession session = activeWarmups.get(player.getUniqueId());
+        if (session != null && session.cancelOnDamage) {
+            cancelWarmup(player.getUniqueId(), TeleportResult.CANCELLED_DAMAGE);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerQuit(PlayerQuitEvent event) {
+        cancelWarmup(event.getPlayer().getUniqueId(), TeleportResult.CANCELLED_QUIT);
+    }
+
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onPlayerJoin(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
+        UUID uuid = player.getUniqueId();
+        String currentServer = configSupplier.get().serverId();
+
+        scheduler.runAsync(() -> {
+            Optional<PendingTeleport> claimed;
+            try {
+                claimed = storage.claimPendingTeleport(uuid, currentServer, System.currentTimeMillis());
+            } catch (SQLException ex) {
+                logger.log(Level.SEVERE, "领取跨服传送票据失败: " + uuid, ex);
+                return;
+            }
+            if (claimed.isEmpty()) {
+                return;
+            }
+            PendingTeleport ticket = claimed.get();
+            // 延迟 2 tick 在玩家实体线程落地，确保客户端完成登录世界同步
+            scheduler.runLater(player, () -> {
+                if (!player.isOnline()) {
+                    return;
+                }
+                boolean safeCheck = configSupplier.get().teleport().safeLocationCheck();
+                performLocalTeleport(player, ticket.destination(), safeCheck, ticket.reason(), false, true);
+            }, 2L);
+        });
+    }
+
+    // ==================== 内部执行逻辑 ====================
+
+    private CompletableFuture<TeleportResult> executeTeleportNow(
+            Player player,
+            ServerLocation destination,
+            TeleportOptions options
+    ) {
+        CoreConfig cfg = configSupplier.get();
+        boolean safeCheck = options.safeLocation() != null ? options.safeLocation() : cfg.teleport().safeLocationCheck();
+
+        if (destination.isSameServer(cfg.serverId())) {
+            CompletableFuture<TeleportResult> future = new CompletableFuture<>();
+            scheduler.runTask(player, () -> {
+                if (!player.isOnline()) {
+                    future.complete(TeleportResult.CANCELLED_QUIT);
+                    return;
+                }
+                firePreHooks(player, ServerLocation.fromBukkit(cfg.serverId(), player.getLocation()), destination, options.reason());
+                performLocalTeleport(player, destination, safeCheck, options.reason(), options.silent(), false)
+                        .whenComplete((res, err) -> {
+                            if (err != null) future.complete(TeleportResult.FAILED);
+                            else future.complete(res);
+                        });
+            });
+            return future;
+        }
+
+        // 跨服传送：写票据 -> 切服
+        CompletableFuture<TeleportResult> future = new CompletableFuture<>();
+        scheduler.runTask(player, () -> {
+            if (!player.isOnline()) {
+                future.complete(TeleportResult.CANCELLED_QUIT);
+                return;
+            }
+            firePreHooks(player, ServerLocation.fromBukkit(cfg.serverId(), player.getLocation()), destination, options.reason());
+            long now = System.currentTimeMillis();
+            long expiresAt = now + cfg.crossServer().teleportTicketTtlSeconds() * 1000L;
+            PendingTeleport ticket = new PendingTeleport(player.getUniqueId(), destination, options.reason(), now, expiresAt);
+
+            scheduler.runAsync(() -> {
+                try {
+                    storage.savePendingTeleport(ticket);
+                } catch (SQLException ex) {
+                    logger.log(Level.SEVERE, "写入跨服传送票据失败: " + player.getName(), ex);
+                    future.complete(TeleportResult.FAILED);
+                    return;
+                }
+                scheduler.runTask(player, () -> {
+                    if (!player.isOnline()) {
+                        future.complete(TeleportResult.CANCELLED_QUIT);
+                        return;
+                    }
+                    if (!options.silent()) {
+                        messages.send(player, "teleport.cross-server-transfer", destination.server());
+                    }
+                    boolean sent = crossServer.connectPlayer(player, destination.server());
+                    future.complete(sent ? TeleportResult.TRANSFERRED_CROSS_SERVER : TeleportResult.FAILED);
+                });
+            });
+        });
+        return future;
+    }
+
+    private CompletableFuture<TeleportResult> performLocalTeleport(
+            Player player,
+            ServerLocation destination,
+            boolean safeCheck,
+            @Nullable String reason,
+            boolean silent,
+            boolean crossServerLanding
+    ) {
+        Location rawTarget = destination.toBukkitLocation();
+        if (rawTarget == null) {
+            if (!silent && player.isOnline()) {
+                messages.send(player, "teleport.failed");
+            }
+            return CompletableFuture.completedFuture(TeleportResult.WORLD_NOT_FOUND);
+        }
+
+        CompletableFuture<TeleportResult> future = new CompletableFuture<>();
+        if (!safeCheck) {
+            dispatchAsyncTeleport(player, rawTarget, destination, reason, silent, crossServerLanding, future);
+            return future;
+        }
+
+        // 切至目标位置所在 Folia 区域线程检查并修正安全落点（严守同区块边界，杜绝跨区域越界）
+        scheduler.runTask(rawTarget, () -> {
+            Location safe = findSafeLocationInChunk(rawTarget);
+            if (safe == null) {
+                scheduler.runTask(player, () -> {
+                    if (!silent && player.isOnline()) {
+                        messages.send(player, "teleport.unsafe-location");
+                    }
+                    future.complete(TeleportResult.UNSAFE_LOCATION);
+                });
+                return;
+            }
+            ServerLocation finalDest = ServerLocation.fromBukkit(destination.server(), safe);
+            dispatchAsyncTeleport(player, safe, finalDest, reason, silent, crossServerLanding, future);
+        });
+        return future;
+    }
+
+    private void dispatchAsyncTeleport(
+            Player player,
+            Location target,
+            ServerLocation finalDest,
+            @Nullable String reason,
+            boolean silent,
+            boolean crossServerLanding,
+            CompletableFuture<TeleportResult> future
+    ) {
+        scheduler.teleportAsync(player, target).whenComplete((ok, err) -> {
+            if (err != null || !Boolean.TRUE.equals(ok)) {
+                if (!silent && player.isOnline()) {
+                    scheduler.runTask(player, () -> messages.send(player, "teleport.failed"));
+                }
+                future.complete(TeleportResult.FAILED);
+                return;
+            }
+            scheduler.runTask(player, () -> {
+                firePostHooks(player, finalDest, reason);
+                if (!silent && player.isOnline()) {
+                    messages.send(player, crossServerLanding ? "teleport.cross-server-landed" : "teleport.success");
+                }
+                future.complete(TeleportResult.SUCCESS);
+            });
+        });
+    }
+
+    /**
+     * 在当前 Folia 区域拥有的同一区块内查找安全落点；原位置本身安全时直接原样返回。
+     */
+    @Nullable
+    public static Location findSafeLocationInChunk(@NotNull Location origin) {
+        World world = origin.getWorld();
+        if (world == null) {
+            return null;
+        }
+        int bx = origin.getBlockX();
+        int by = origin.getBlockY();
+        int bz = origin.getBlockZ();
+        int chunkX = bx >> 4;
+        int chunkZ = bz >> 4;
+
+        if (isSafeSpot(world, bx, by, bz)) {
+            return origin;
+        }
+        // 优先在原坐标垂直方向 ±8 格查找
+        for (int dy = 1; dy <= 8; dy++) {
+            if (isSafeSpot(world, bx, by + dy, bz)) {
+                return centeredAt(world, bx, by + dy, bz, origin.getYaw(), origin.getPitch());
+            }
+            if (isSafeSpot(world, bx, by - dy, bz)) {
+                return centeredAt(world, bx, by - dy, bz, origin.getYaw(), origin.getPitch());
+            }
+        }
+        // 在同一区块内小范围水平偏移查找（绝不跨越区块，Folia 100% 区域安全）
+        for (int r = 1; r <= 2; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (Math.abs(dx) != r && Math.abs(dz) != r) continue;
+                    int nx = bx + dx;
+                    int nz = bz + dz;
+                    if ((nx >> 4) != chunkX || (nz >> 4) != chunkZ) continue;
+                    for (int dy = 0; dy <= 4; dy++) {
+                        if (isSafeSpot(world, nx, by + dy, nz)) {
+                            return centeredAt(world, nx, by + dy, nz, origin.getYaw(), origin.getPitch());
+                        }
+                        if (dy > 0 && isSafeSpot(world, nx, by - dy, nz)) {
+                            return centeredAt(world, nx, by - dy, nz, origin.getYaw(), origin.getPitch());
+                        }
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean isSafeSpot(World world, int x, int y, int z) {
+        if (y < world.getMinHeight() + 1 || y > world.getMaxHeight() - 2) {
+            return false;
+        }
+        Block floor = world.getBlockAt(x, y - 1, z);
+        Block feet = world.getBlockAt(x, y, z);
+        Block head = world.getBlockAt(x, y + 1, z);
+        if (!floor.getType().isSolid() || HAZARDOUS_MATERIALS.contains(floor.getType())) {
+            return false;
+        }
+        if (!isPassableBlock(feet) || HAZARDOUS_MATERIALS.contains(feet.getType())) {
+            return false;
+        }
+        return isPassableBlock(head) && !HAZARDOUS_MATERIALS.contains(head.getType());
+    }
+
+    private static boolean isPassableBlock(Block block) {
+        Material type = block.getType();
+        if (type.isAir()) {
+            return true;
+        }
+        try {
+            return block.isPassable();
+        } catch (RuntimeException ex) {
+            return !type.isSolid();
+        }
+    }
+
+    private static Location centeredAt(World world, int x, int y, int z, float yaw, float pitch) {
+        return new Location(world, x + 0.5, y, z + 0.5, yaw, pitch);
+    }
+
+    private void handleLocateRequest(CrossServerMessage msg) {
+        String queryId = msg.getString("queryId");
+        UUID targetUuid = msg.getUuid("targetUuid");
+        if (queryId == null || targetUuid == null) {
+            return;
+        }
+        Player target = Bukkit.getPlayer(targetUuid);
+        if (target == null || !target.isOnline()) {
+            crossServer.publishTo(msg.sourceServer(), CrossServerService.CORE_MODULE, ACTION_LOCATE_RES, b -> b
+                    .put("queryId", queryId)
+                    .put("found", false));
+            return;
+        }
+        scheduler.runTask(target, () -> {
+            if (!target.isOnline()) {
+                crossServer.publishTo(msg.sourceServer(), CrossServerService.CORE_MODULE, ACTION_LOCATE_RES, b -> b
+                        .put("queryId", queryId)
+                        .put("found", false));
+                return;
+            }
+            ServerLocation loc = ServerLocation.fromBukkit(configSupplier.get().serverId(), target.getLocation());
+            crossServer.publishTo(msg.sourceServer(), CrossServerService.CORE_MODULE, ACTION_LOCATE_RES, b -> b
+                    .put("queryId", queryId)
+                    .put("found", true)
+                    .put("location", loc));
+        });
+    }
+
+    private void handleLocateResponse(CrossServerMessage msg) {
+        String queryId = msg.getString("queryId");
+        if (queryId == null) {
+            return;
+        }
+        CompletableFuture<Optional<ServerLocation>> future = pendingLocateQueries.remove(queryId);
+        if (future == null) {
+            return;
+        }
+        boolean found = msg.getBoolean("found", false);
+        ServerLocation loc = found ? msg.getLocation("location") : null;
+        future.complete(Optional.ofNullable(loc));
+    }
+
+    private void firePreHooks(Player player, ServerLocation from, ServerLocation to, @Nullable String reason) {
+        for (PreTeleportHook hook : preHooks) {
+            try {
+                hook.beforeTeleport(player, from, to, reason);
+            } catch (Throwable ex) {
+                logger.log(Level.WARNING, "执行 PreTeleportHook 异常", ex);
+            }
+        }
+    }
+
+    private void firePostHooks(Player player, ServerLocation to, @Nullable String reason) {
+        for (PostTeleportHook hook : postHooks) {
+            try {
+                hook.afterTeleport(player, to, reason);
+            } catch (Throwable ex) {
+                logger.log(Level.WARNING, "执行 PostTeleportHook 异常", ex);
+            }
+        }
+    }
+
+    private static boolean hasMoved(@Nullable Location origin, @NotNull Location current) {
+        if (origin == null || origin.getWorld() == null || current.getWorld() == null) {
+            return false;
+        }
+        if (!origin.getWorld().equals(current.getWorld())) {
+            return true;
+        }
+        double dx = origin.getX() - current.getX();
+        double dy = origin.getY() - current.getY();
+        double dz = origin.getZ() - current.getZ();
+        return (dx * dx + dy * dy + dz * dz) > MOVE_CANCEL_DISTANCE_SQ;
+    }
+
+    private static final class WarmupSession {
+        final Player player;
+        final ServerLocation destination;
+        final TeleportOptions options;
+        final boolean cancelOnMove;
+        final boolean cancelOnDamage;
+        final CompletableFuture<TeleportResult> future;
+        int remainingTicks;
+        int lastDisplayedSecond;
+        Location origin;
+        volatile UniversalTask task;
+
+        WarmupSession(
+                Player player,
+                ServerLocation destination,
+                TeleportOptions options,
+                int totalTicks,
+                boolean cancelOnMove,
+                boolean cancelOnDamage,
+                CompletableFuture<TeleportResult> future
+        ) {
+            this.player = player;
+            this.destination = destination;
+            this.options = options;
+            this.remainingTicks = totalTicks;
+            this.lastDisplayedSecond = (totalTicks + 19) / 20;
+            this.cancelOnMove = cancelOnMove;
+            this.cancelOnDamage = cancelOnDamage;
+            this.future = future;
+        }
+
+        void cancelTask() {
+            UniversalTask t = task;
+            task = null;
+            if (t != null) {
+                t.cancel();
+            }
+        }
+    }
+}

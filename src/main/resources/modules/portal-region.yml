@@ -1,0 +1,81 @@
+# ==============================================================================
+# YEss 模块配置：portal-region（区域传送门与原版维度传送门控制）
+# 说明：
+#   - 多区域 AABB 传送门在 PlayerMoveEvent 中先严格比对方块整数坐标，零性能浪费
+#   - 动作类型（action）：
+#       SERVER           跨服切服（target 填代理端子服名）
+#       COMMAND_CONSOLE  控制台执行命令（target 或 commands 列表，支持 %player%/%uuid%/%world%/%region%）
+#       COMMAND_PLAYER   玩家自身执行命令（target 或 commands 列表）
+#       TELEPORT         安全传送至指定坐标（支持跨服，配置 destination 节点）
+#   - 权限节点：
+#       yess.portal.bypass              绕过所有原版维度传送门禁用规则
+#       yess.portal.bypass.nether       仅绕过下界门禁用规则
+#       yess.portal.bypass.end          仅绕过末地门禁用规则
+#       yess.portal.bypass.end-gateway  仅绕过末地折跃门禁用规则
+# ==============================================================================
+
+# 多区域传送门列表（示例默认 enabled: false，请按实际坐标调整后改为 true）
+regions:
+  - id: "example_lobby_portal"
+    enabled: false
+    world: "world"
+    min:
+      x: 0
+      y: 64
+      z: 10
+    max:
+      x: 3
+      y: 68
+      z: 12
+    action: "SERVER"
+    target: "lobby"
+    cooldown-seconds: 5
+    permission: ""
+    message: "<gray>正在通过传送门前往 <aqua>lobby</aqua>..."
+
+  - id: "example_arena_teleport"
+    enabled: false
+    world: "world"
+    min:
+      x: -20
+      y: 64
+      z: -20
+    max:
+      x: -18
+      y: 67
+      z: -18
+    action: "TELEPORT"
+    destination:
+      server: "survival-1"
+      world: "world"
+      x: 100.5
+      y: 70.0
+      z: 100.5
+      yaw: 0.0
+      pitch: 0.0
+    cooldown-seconds: 3
+    permission: ""
+    message: ""
+
+# 原版维度传送门分世界精细控制（支持填写 "*" 表示全部世界禁用）
+vanilla-portals:
+  enabled: true
+  # 拦截后发送提示的防刷屏冷却（秒）
+  notify-cooldown-seconds: 3
+  # 是否同步拦截非玩家实体（生物/物品）穿过被禁用的传送门
+  block-non-player-entities: false
+  disabled-worlds:
+    # 禁用下界传送门的世界列表
+    nether: []
+    # 禁用末地传送门的世界列表
+    end: []
+    # 禁用末地折跃门的世界列表
+    end-gateway: []
+
+messages:
+  region-no-permission: "<red>你没有权限使用区域传送门 <white>{0}</white>。"
+  region-server-connecting: "<gray>正在通过区域传送门连接至 <aqua>{0}</aqua>..."
+  region-server-failed: "<red>无法连接至目标服务器 <white>{0}</white>，请联系管理员。"
+  vanilla-blocked-nether: "<red>世界 <white>{0}</white> 已禁用下界传送门。"
+  vanilla-blocked-end: "<red>世界 <white>{0}</white> 已禁用末地传送门。"
+  vanilla-blocked-end-gateway: "<red>世界 <white>{0}</white> 已禁用末地折跃门。"

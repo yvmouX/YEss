@@ -1,0 +1,143 @@
+# ==============================================================================
+# YEss - 定时公告、跨服广播、欢迎页与进退服消息模块配置 (modules/announcement.yml)
+# ==============================================================================
+# 设计特点：内部 4 大子能力均配有独立子开关，可按需开启而不与其他插件冲突：
+#   1. scheduler.enabled      - 定时自动公告（CHAT / ACTION_BAR / TITLE / BOSS_BAR）
+#   2. broadcast.enabled      - /broadcast 跨服全网广播（支持 -l 仅本服）
+#   3. welcome.enabled        - 入服欢迎语 + /motd + /rules
+#   4. event-messages.enabled - 自定义进退服消息（默认 false，避免与聊天插件冲突）
+# 权限节点：
+#   yess.announce.toggle      - 使用 /announce toggle 开关定时公告免打扰（默认所有人）
+#   yess.announce.send        - 使用 /announce send <序号> [-g] 与 /announce list（默认 OP）
+#   yess.announce.broadcast   - 使用 /broadcast (/bc, /sayall)（默认 OP）
+#   yess.announce.motd        - 使用 /motd 查看服务器欢迎信息（默认所有人）
+#   yess.announce.rules       - 使用 /rules 查看服务器规则（默认所有人）
+# PAPI 占位符：
+#   %yess_announce_enabled%   - 玩家是否开启自动公告接收（on / off）
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. 定时自动公告
+# ------------------------------------------------------------------------------
+scheduler:
+  enabled: true
+  # 轮播间隔（秒）
+  interval-seconds: 300
+  # 轮播模式：SEQUENTIAL（顺序轮播） | RANDOM（随机抽取，避免连续重复）
+  mode: "SEQUENTIAL"
+  # 触发定时公告所需的最少本服在线人数
+  min-players: 1
+  entries:
+    - type: "CHAT"
+      lines:
+        - "<dark_gray>----------------------------------------"
+        - "<gradient:#38BDF8:#818CF8><bold>[服务器公告]</bold></gradient> <white>欢迎游玩本服！使用 <yellow>/rules</yellow> 查看社区守则。"
+        - "<gray>不想再收到定时公告？输入 <aqua>/announce toggle</aqua> 即可关闭。"
+        - "<dark_gray>----------------------------------------"
+      sound: ""
+    - type: "ACTION_BAR"
+      message: "<aqua>✦</aqua> <white>小提示：全网在线 <green>%yess_online_network%</green> 人，当前节点 <aqua>%yess_server_id%</aqua>。"
+    - type: "BOSS_BAR"
+      message: "<gold><bold>活动提醒</bold></gold> <gray>| <white>与好友组队探险，输入 <yellow>/team help</yellow> 查看小队指令！"
+      color: "YELLOW"
+      overlay: "PROGRESS"
+      duration-seconds: 8
+    - type: "TITLE"
+      title: "<gradient:#38BDF8:#818CF8><bold>文明游戏</bold></gradient>"
+      subtitle: "<gray>友善互助，共同维护良好的服务器环境"
+      fade-in: 10
+      stay: 50
+      fade-out: 10
+
+# ------------------------------------------------------------------------------
+# 2. 跨服全网广播 (/broadcast, /bc, /sayall)
+# ------------------------------------------------------------------------------
+broadcast:
+  enabled: true
+  # 是否默认跨服广播（管理员可用 /broadcast -l <消息> 临时仅发本服）
+  cross-server: true
+  # 广播模板（可用占位符：{message}, {sender}, {server}）
+  format: "<dark_gray>[<gradient:#F59E0B:#EF4444><bold>全服广播</bold></gradient><dark_gray>] <white>{message}"
+  # 仅本服广播模板（-l 或跨服未开启时）
+  local-format: "<dark_gray>[<gold><bold>公告</bold></gold><dark_gray>] <white>{message}"
+  sound: "block.note_block.pling"
+  sound-volume: 0.8
+  sound-pitch: 1.2
+  log-to-console: true
+
+# ------------------------------------------------------------------------------
+# 3. 欢迎页与信息页 (/motd, /rules)
+# ------------------------------------------------------------------------------
+welcome:
+  enabled: true
+  # 入服后延迟多少 tick 发送欢迎语与 Title（避免被其他登录消息顶掉）
+  delay-ticks: 2
+  # 普通入服欢迎
+  join:
+    lines:
+      - "<dark_gray>========================================"
+      - "<gradient:#38BDF8:#818CF8><bold>欢迎回来，{player}！</bold></gradient>"
+      - "<gray>当前服务器：<aqua>%yess_server_id%</aqua> <dark_gray>| <gray>全网在线：<green>%yess_online_network%</green> 人"
+      - "<dark_gray>========================================"
+    title: "<gradient:#38BDF8:#818CF8><bold>欢迎回来</bold></gradient>"
+    subtitle: "<gray>祝你游戏愉快，{player}"
+    fade-in: 10
+    stay: 40
+    fade-out: 10
+    sound: "entity.player.levelup"
+    sound-volume: 0.6
+    sound-pitch: 1.2
+  # 首次入服欢迎
+  first-join:
+    lines:
+      - "<dark_gray>========================================"
+      - "<gradient:#34D399:#38BDF8><bold>欢迎新玩家 {player} 加入服务器！</bold></gradient>"
+      - "<gray>请先输入 <yellow>/rules</yellow> 阅读服务器守则，祝你玩得开心！"
+      - "<dark_gray>========================================"
+    title: "<gradient:#34D399:#38BDF8><bold>欢迎加入</bold></gradient>"
+    subtitle: "<white>开启你的全新冒险之旅！"
+    fade-in: 10
+    stay: 60
+    fade-out: 15
+    sound: "ui.toast.challenge_complete"
+    sound-volume: 0.8
+    sound-pitch: 1.0
+    # 首次入服全服欢迎播报（留空则不播报）
+    broadcast: "<green>★</green> <white>欢迎新玩家 <aqua>{player}</aqua> 首次加入服务器！"
+  # /motd 内容
+  motd:
+    - "<dark_gray>========== <gradient:#38BDF8:#818CF8><bold>服务器欢迎信息</bold></gradient> <dark_gray>=========="
+    - "<gray>欢迎你，<white>{player}</white>！"
+    - "<gray>当前节点：<aqua>%yess_server_id%</aqua> <dark_gray>| <gray>全网在线：<green>%yess_online_network%</green> 人"
+    - "<gray>输入 <yellow>/rules</yellow> 查看服务器规则。"
+    - "<dark_gray>========================================"
+  # /rules 内容
+  rules:
+    - "<dark_gray>========== <gold><bold>服务器规则</bold></gold> <dark_gray>=========="
+    - "<yellow>1.</yellow> <white>尊重他人，禁止辱骂、刷屏与恶意骚扰。"
+    - "<yellow>2.</yellow> <white>严禁使用任何作弊客户端、外挂或利用恶性漏洞。"
+    - "<yellow>3.</yellow> <white>禁止恶意破坏他人建筑或窃取他人财物。"
+    - "<dark_gray>========================================"
+
+# ------------------------------------------------------------------------------
+# 4. 自定义进退服消息（默认关闭，避让其他进退服/聊天插件）
+# ------------------------------------------------------------------------------
+event-messages:
+  enabled: false
+  # 模板留空时是否静默隐藏原版进退服提示
+  suppress-when-empty: true
+  join: "<dark_gray>[<green>+</green><dark_gray>] <gray>{player} 加入了游戏"
+  first-join: "<dark_gray>[<aqua>NEW</aqua><dark_gray>] <white>{player} <gray>首次加入了服务器！"
+  quit: "<dark_gray>[<red>-</red><dark_gray>] <gray>{player} 离开了游戏"
+
+# 模块专属提示消息
+messages:
+  toggle-on: "<green>已开启定时公告接收。"
+  toggle-off: "<yellow>已关闭定时公告接收（免打扰模式）。"
+  send-success: "<green>已手动触发第 <white>{0}</white> 号公告。"
+  send-success-global: "<green>已向全网手动触发第 <white>{0}</white> 号公告。"
+  invalid-index: "<red>无效的公告序号 <white>{0}</white>，有效范围：<yellow>1 ~ {1}</yellow>。"
+  no-entries: "<yellow>当前未配置任何定时公告条目。"
+  list-header: "<dark_gray>========== <aqua>定时公告列表 ({0})</aqua> <dark_gray>=========="
+  list-entry: "<gray>#{0} <dark_gray>[<yellow>{1}</yellow>] <white>{2}</white>"
+  help: "<gray>用法：<yellow>/announce toggle</yellow> | <yellow>/announce list</yellow> | <yellow>/announce send <序号> [-g]</yellow>"
