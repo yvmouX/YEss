@@ -10,20 +10,27 @@ import cn.yvmou.ylib.module.ModuleContext;
 import cn.yvmou.ylib.module.ModuleManager;
 import cn.yvmou.ylib.scheduler.TestScheduler;
 import cn.yvmou.yess.core.ComponentFormatter;
+import cn.yvmou.yess.core.CoreConfig;
 import cn.yvmou.yess.core.EssModule;
 import cn.yvmou.yess.core.ServerLocation;
+import cn.yvmou.yess.core.SoundEffects;
 import cn.yvmou.yess.module.ModuleGroup;
 import cn.yvmou.yess.sync.CrossServerMessage;
 import cn.yvmou.yess.sync.CrossServerService;
 import cn.yvmou.yess.sync.CrossServerTeleportService;
 import cn.yvmou.yess.sync.TeleportOptions;
+import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,9 +42,11 @@ import org.mockbukkit.mockbukkit.entity.PlayerMock;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -228,8 +237,211 @@ class CoreIntegrationTest {
         assertEquals(25.5, joining.getLocation().getX(), 1e-6);
         assertEquals(70.0, joining.getLocation().getY(), 1e-6);
         assertEquals(-14.5, joining.getLocation().getZ(), 1e-6);
+        // 跨服落地成功后应播放完成音效
+        assertEquals(1L, countHeardSound(joining, "entity.enderman.teleport"),
+                "Cross-server landing should play complete sound, heard=" + heardSoundNames(joining));
         // 确认票据已被原子消费
         assertTrue(plugin.storage().claimPendingTeleport(incomingUuid, "survival-1", System.currentTimeMillis()).isEmpty());
+    }
+
+    @Test
+    void soundEffectsResolvesModernDottedCustomAndLegacyEnumNames() {
+        assertEquals(Sound.BLOCK_NOTE_BLOCK_BANJO, SoundEffects.resolveBukkitSound("block.note_block.banjo"));
+        assertEquals(Sound.BLOCK_NOTE_BLOCK_BANJO, SoundEffects.resolveBukkitSound("minecraft:block.note_block.banjo"));
+        assertEquals(Sound.BLOCK_NOTE_BLOCK_BANJO, SoundEffects.resolveBukkitSound("BLOCK_NOTE_BLOCK_BANJO"));
+        assertEquals(Key.key("minecraft", "block.note_block.banjo"), SoundEffects.resolveSoundKey("BLOCK_NOTE_BLOCK_BANJO"));
+
+        assertEquals(Sound.ENTITY_ENDERMAN_TELEPORT, SoundEffects.resolveBukkitSound("entity.enderman.teleport"));
+        assertEquals(Sound.ENTITY_ENDERMAN_TELEPORT, SoundEffects.resolveBukkitSound("ENTITY_ENDERMAN_TELEPORT"));
+
+        assertEquals(Sound.ENTITY_ITEM_BREAK, SoundEffects.resolveBukkitSound("entity.item.break"));
+        assertEquals(Sound.ENTITY_ITEM_BREAK, SoundEffects.resolveBukkitSound("ENTITY_ITEM_BREAK"));
+
+        assertEquals(Sound.ENTITY_EXPERIENCE_ORB_PICKUP, SoundEffects.resolveBukkitSound("entity.experience_orb.pickup"));
+        assertEquals(Sound.ENTITY_EXPERIENCE_ORB_PICKUP, SoundEffects.resolveBukkitSound("ENTITY_EXPERIENCE_ORB_PICKUP"));
+
+        // 自定义命名空间资源包音效
+        assertNull(SoundEffects.resolveBukkitSound("custom_pack:teleport.whoosh"));
+        assertEquals(Key.key("custom_pack", "teleport.whoosh"), SoundEffects.resolveSoundKey("custom_pack:teleport.whoosh"));
+
+        // 空值与非法键返回 null
+        assertNull(SoundEffects.resolveSoundKey(null));
+        assertNull(SoundEffects.resolveSoundKey("   "));
+        assertNull(SoundEffects.resolveSoundKey("NOT_A_VALID_LEGACY_ENUM"));
+    }
+
+    @Test
+    void warmupCountdownDisplaysEverySecondPlaysSoundsAndCleansUpOnCancelOrSilent() throws Exception {
+        World world = server.addSimpleWorld("warmup_world");
+        for (int x : new int[]{0, 20}) {
+            world.getBlockAt(x, 63, 0).setType(Material.STONE);
+            world.getBlockAt(x, 64, 0).setType(Material.AIR);
+            world.getBlockAt(x, 65, 0).setType(Material.AIR);
+        }
+        ServerLocation dest = new ServerLocation("survival-1", "warmup_world", 20.5, 64.0, 0.5, 0f, 0f);
+
+        // 1. 验证 5 种 warmup-display 模式每秒倒计时回调、音效与完成后任务不泄漏
+        for (CoreConfig.WarmupDisplayMode mode : CoreConfig.WarmupDisplayMode.values()) {
+            plugin.getConfig().set("teleport.warmup-display", mode.name());
+            plugin.getConfig().set("teleport.sounds.enabled", true);
+            plugin.saveConfig();
+            plugin.reloadCore();
+
+            PlayerMock player = server.addPlayer("Warmup_" + mode.name());
+            player.teleport(new Location(world, 0.5, 64.0, 0.5));
+
+            List<Integer> seconds = new ArrayList<>();
+            List<CoreConfig.WarmupDisplayMode> modes = new ArrayList<>();
+            AutoCloseable hook = plugin.teleportService().registerWarmupTickHook((p, sec, m, reason) -> {
+                if (p.getUniqueId().equals(player.getUniqueId())) {
+                    seconds.add(sec);
+                    modes.add(m);
+                }
+            });
+
+            CompletableFuture<CrossServerTeleportService.TeleportResult> future = plugin.teleportService().teleport(
+                    player, dest, TeleportOptions.builder().warmupSeconds(3).reason("test:" + mode.name()).build()
+            );
+            assertTrue(plugin.teleportService().isWarmingUp(player.getUniqueId()));
+            assertEquals(List.of(3), seconds, "Should emit initial second 3 immediately for mode " + mode);
+
+            scheduler.tick(20);
+            assertEquals(List.of(3, 2), seconds, "Should emit second 2 at 20 ticks for mode " + mode);
+
+            scheduler.tick(20);
+            assertEquals(List.of(3, 2, 1), seconds, "Should emit second 1 at 40 ticks for mode " + mode);
+
+            scheduler.tick(20);
+            assertEquals(CrossServerTeleportService.TeleportResult.SUCCESS, future.get());
+            assertFalse(plugin.teleportService().isWarmingUp(player.getUniqueId()));
+            assertEquals(List.of(mode, mode, mode), modes);
+            assertEquals(20.5, player.getLocation().getX(), 1e-6);
+
+            // 验证每秒预热音与传送完成音
+            long tickSoundCount = countHeardSound(player, "block.note_block.banjo");
+            assertEquals(3L, tickSoundCount, "Expected 3 warmup tick sounds for 3s warmup in mode " + mode
+                    + ", heard=" + heardSoundNames(player));
+            assertEquals(1L, countHeardSound(player, "entity.enderman.teleport"),
+                    "Expected 1 complete sound in mode " + mode + ", heard=" + heardSoundNames(player));
+
+            // 继续推进时钟确认倒计时任务已彻底清理，无泄漏回调
+            scheduler.tick(60);
+            assertEquals(3, seconds.size(), "Warmup timer leaked after completion for mode " + mode);
+
+            // CHAT 模式应向聊天栏发送每秒倒计时文本；NONE 模式不应向聊天栏发送倒计时文本
+            List<String> chatLines = new ArrayList<>();
+            String line;
+            while ((line = nextPlain(player)) != null) {
+                chatLines.add(line);
+            }
+            if (mode == CoreConfig.WarmupDisplayMode.CHAT) {
+                long countdownLines = chatLines.stream().filter(s -> s.contains("传送倒计时")).count();
+                assertEquals(3L, countdownLines, "CHAT mode should send 3 countdown messages, got: " + chatLines);
+            } else if (mode == CoreConfig.WarmupDisplayMode.NONE) {
+                assertTrue(chatLines.stream().noneMatch(s -> s.contains("传送倒计时")),
+                        "NONE mode should not emit countdown chat messages: " + chatLines);
+            }
+            hook.close();
+        }
+
+        // 2. 移动打断预热：停止倒计时任务并播放 cancelled 音效
+        plugin.getConfig().set("teleport.warmup-display", "ACTION_BAR");
+        plugin.saveConfig();
+        plugin.reloadCore();
+
+        PlayerMock mover = server.addPlayer("WarmupMover");
+        mover.teleport(new Location(world, 0.5, 64.0, 0.5));
+        AtomicInteger moverTicks = new AtomicInteger();
+        AutoCloseable moverHook = plugin.teleportService().registerWarmupTickHook((p, sec, m, r) -> {
+            if (p.getUniqueId().equals(mover.getUniqueId())) moverTicks.incrementAndGet();
+        });
+        CompletableFuture<CrossServerTeleportService.TeleportResult> moveFuture = plugin.teleportService().teleport(
+                mover, dest, TeleportOptions.builder().warmupSeconds(3).cancelOnMove(true).build()
+        );
+        assertEquals(1, moverTicks.get());
+        mover.teleport(new Location(world, 2.5, 64.0, 0.5));
+        scheduler.tick(5);
+        assertEquals(CrossServerTeleportService.TeleportResult.CANCELLED_MOVE, moveFuture.get());
+        assertFalse(plugin.teleportService().isWarmingUp(mover.getUniqueId()));
+        assertEquals(1L, countHeardSound(mover, "entity.item.break"),
+                "Move cancel should play cancelled sound, heard=" + heardSoundNames(mover));
+        scheduler.tick(100);
+        assertEquals(1, moverTicks.get(), "Cancelled warmup task must not tick again after move cancel");
+        moverHook.close();
+
+        // 3. 受伤打断预热：停止倒计时任务并播放 cancelled 音效
+        PlayerMock hurt = server.addPlayer("WarmupHurt");
+        hurt.teleport(new Location(world, 0.5, 64.0, 0.5));
+        AtomicInteger hurtTicks = new AtomicInteger();
+        AutoCloseable hurtHook = plugin.teleportService().registerWarmupTickHook((p, sec, m, r) -> {
+            if (p.getUniqueId().equals(hurt.getUniqueId())) hurtTicks.incrementAndGet();
+        });
+        CompletableFuture<CrossServerTeleportService.TeleportResult> dmgFuture = plugin.teleportService().teleport(
+                hurt, dest, TeleportOptions.builder().warmupSeconds(3).cancelOnDamage(true).build()
+        );
+        Bukkit.getPluginManager().callEvent(new EntityDamageEvent(hurt, EntityDamageEvent.DamageCause.CUSTOM, 2.0));
+        assertEquals(CrossServerTeleportService.TeleportResult.CANCELLED_DAMAGE, dmgFuture.get());
+        assertFalse(plugin.teleportService().isWarmingUp(hurt.getUniqueId()));
+        assertEquals(1L, countHeardSound(hurt, "entity.item.break"),
+                "Damage cancel should play cancelled sound, heard=" + heardSoundNames(hurt));
+        scheduler.tick(100);
+        assertEquals(1, hurtTicks.get(), "Cancelled warmup task must not tick again after damage cancel");
+        hurtHook.close();
+
+        // 4. 离线取消预热：清理任务且不向离线玩家播放取消音
+        PlayerMock quitter = server.addPlayer("WarmupQuit");
+        quitter.teleport(new Location(world, 0.5, 64.0, 0.5));
+        CompletableFuture<CrossServerTeleportService.TeleportResult> quitFuture = plugin.teleportService().teleport(
+                quitter, dest, TeleportOptions.builder().warmupSeconds(3).build()
+        );
+        Bukkit.getPluginManager().callEvent(new PlayerQuitEvent(quitter, Component.empty(), PlayerQuitEvent.QuitReason.DISCONNECTED));
+        assertEquals(CrossServerTeleportService.TeleportResult.CANCELLED_QUIT, quitFuture.get());
+        assertFalse(plugin.teleportService().isWarmingUp(quitter.getUniqueId()));
+        assertEquals(0L, countHeardSound(quitter, "entity.item.break"),
+                "Quitting player should not receive cancelled sound");
+
+        // 5. TeleportOptions.silent() = true：不发倒计时也不播放任何音效
+        PlayerMock silentPlayer = server.addPlayer("WarmupSilent");
+        silentPlayer.teleport(new Location(world, 0.5, 64.0, 0.5));
+        AtomicInteger silentTicks = new AtomicInteger();
+        AutoCloseable silentHook = plugin.teleportService().registerWarmupTickHook((p, sec, m, r) -> {
+            if (p.getUniqueId().equals(silentPlayer.getUniqueId())) silentTicks.incrementAndGet();
+        });
+        CompletableFuture<CrossServerTeleportService.TeleportResult> silentFuture = plugin.teleportService().teleport(
+                silentPlayer, dest, TeleportOptions.builder().warmupSeconds(2).silent(true).build()
+        );
+        scheduler.tick(45);
+        assertEquals(CrossServerTeleportService.TeleportResult.SUCCESS, silentFuture.get());
+        assertEquals(0, silentTicks.get(), "Silent teleport must not emit warmup ticks");
+        assertTrue(silentPlayer.getHeardSounds().isEmpty(), "Silent teleport must not play any sounds");
+        assertNull(silentPlayer.nextComponentMessage(), "Silent teleport must not send chat messages");
+        silentHook.close();
+
+        // 6. teleport.sounds.enabled = false 时不播放任何音效
+        plugin.getConfig().set("teleport.sounds.enabled", false);
+        plugin.saveConfig();
+        plugin.reloadCore();
+        PlayerMock mutedPlayer = server.addPlayer("WarmupMuted");
+        mutedPlayer.teleport(new Location(world, 0.5, 64.0, 0.5));
+        CompletableFuture<CrossServerTeleportService.TeleportResult> mutedFuture = plugin.teleportService().teleport(
+                mutedPlayer, dest, TeleportOptions.builder().warmupSeconds(2).build()
+        );
+        scheduler.tick(45);
+        assertEquals(CrossServerTeleportService.TeleportResult.SUCCESS, mutedFuture.get());
+        assertTrue(mutedPlayer.getHeardSounds().isEmpty(), "No sounds should play when teleport.sounds.enabled=false");
+    }
+
+    private static long countHeardSound(PlayerMock player, String soundKey) {
+        String bare = soundKey.startsWith("minecraft:") ? soundKey.substring("minecraft:".length()) : soundKey;
+        String namespaced = "minecraft:" + bare;
+        return player.getHeardSounds().stream()
+                .map(s -> s.getSound())
+                .filter(name -> bare.equalsIgnoreCase(name) || namespaced.equalsIgnoreCase(name))
+                .count();
+    }
+
+    private static List<String> heardSoundNames(PlayerMock player) {
+        return player.getHeardSounds().stream().map(s -> s.getSound()).toList();
     }
 
     @Test

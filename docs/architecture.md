@@ -26,7 +26,7 @@ flowchart TD
         STORE["StorageManager\n核心表 players / pending_teleports / player_kv"]
         PROFILE["PlayerProfileService\n玩家档案缓存与游玩时长定时落库"]
         SYNC["CrossServerService & NetworkPlayerTracker\n模块隔离 JSON 路由 + 全网在线追踪"]
-        TP["CrossServerTeleportService\n统一读条 / 同区块安全检点 / 跨服落地票据"]
+        TP["CrossServerTeleportService\n统一读条视觉/音效 / 同区块安全检点 / 跨服落地票据"]
         PAPI["PlaceholderRegistry & YEssPapiExpansion\n%yess_*% 精确/前缀动态注册表"]
         MAINCMD["YEssMainCommand (/yess)\n核心管理与运行时模块启停"]
     end
@@ -176,7 +176,26 @@ Folia 与 Canvas 将世界按独立区块区域（Region）拆分到不同线程
 | `%yess_playtime_formatted%` | 格式化后的累计游玩时长（`Xd Xh Xm` 或 `Xs`） | `15h 5m` |
 | `%yess_player_server%` | 玩家当前所在节点 `server-id`（离线时为空字符串） | `survival-1` |
 
-> 各功能模块注册的专属占位符（如 `%yess_home_count%`、`%yess_glow_status%`、`%yess_kit_cooldown_<name>%`、`%yess_afk%`、`%yess_team_name%`、`%yess_nick%`、`%yess_vanish%` 等）仅在对应模块（及子开关）启用时生效，停用后立即注销。完整清单见 [模块总索引](modules/README.md)。
+> 各功能模块注册的专属占位符（如 `%yess_home_count%`、`%yess_tptoggle%`、`%yess_glow_status%`、`%yess_kit_cooldown_<name>%`、`%yess_afk%`、`%yess_team_name%`、`%yess_nick%`、`%yess_vanish%` 等）仅在对应模块（及子开关）启用时生效，停用后立即注销。全量 26 个变量（8 核心 + 18 模块）清单见 [模块总索引](modules/README.md)。
+
+### 核心通用传送管线配置（`config.yml` → `teleport`）
+
+`spawn`、`home`、`warp`、`tpa`、`teleport` 与 `portal-region` 均共享核心 `config.yml` 的 `teleport:` 视觉与音效配置（修改后执行 `/yess reload` 即刻生效；若传送参数设置 `TeleportOptions.silent() = true` 则静默跳过倒计时视觉与全部音效）：
+
+| 配置键 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `teleport.default-warmup-seconds` | Integer | `0` | 全局默认预热秒数（模块未覆写时使用；`yess.teleport.bypass.warmup` 跳过） |
+| `teleport.cancel-on-move` | Boolean | `true` | 读条期间移动超过 `0.25` 格是否取消传送 |
+| `teleport.cancel-on-damage` | Boolean | `true` | 读条期间受到伤害是否取消传送 |
+| `teleport.safe-location-check` | Boolean | `true` | 是否默认启用同区块安全落点检查 |
+| `teleport.warmup-display` | String | `"ACTION_BAR"` | 预热期间每秒倒计时视觉展示模式，支持 5 种模式：<br>• `ACTION_BAR`：动作栏显示（默认，使用 `teleport.warmup-tick`）<br>• `TITLE`：屏幕中央主标题 + 副标题（使用 `teleport.warmup-title` 与 `teleport.warmup-subtitle`）<br>• `SUBTITLE`：仅屏幕副标题（使用 `teleport.warmup-tick`）<br>• `CHAT`：聊天栏每秒推送（使用 `teleport.warmup-tick`）<br>• `NONE`：关闭每秒倒计时视觉刷新（仅保留开始/取消/完成文本） |
+| `teleport.sounds.enabled` | Boolean | `true` | 传送管线与 TPA 互传请求音效总开关（所有音效均严格在玩家实体线程播放） |
+| `teleport.sounds.warmup-tick` | Section | `block.note_block.banjo`<br>(`volume: 0.7`, `pitch: 1.0`) | 预热倒计时每秒提示音（支持点分资源键与旧式枚举名兼容，如 `BLOCK_NOTE_BLOCK_BANJO`；`sound` 留空静音） |
+| `teleport.sounds.complete` | Section | `entity.enderman.teleport`<br>(`volume: 0.8`, `pitch: 1.0`) | 同服传送成功与跨服票据落地成功时播放 |
+| `teleport.sounds.cancelled` | Section | `entity.item.break`<br>(`volume: 0.8`, `pitch: 0.9`) | 因移动、受伤或取消导致预热中断时播放（玩家离线上锁取消不触发） |
+| `teleport.sounds.tpa-request` | Section | `entity.experience_orb.pickup`<br>(`volume: 0.8`, `pitch: 1.2`) | 玩家收到本地或跨服 `/tpa` / `/tpahere` 互传请求时播放（可在 `modules/tpa.yml` 单独覆盖） |
+
+> 倒计时模板位于 `lang/messages_zh_CN.yml` / `lang/messages_en_US.yml` 的 `teleport.warmup-tick`、`teleport.warmup-title` 与 `teleport.warmup-subtitle`，均支持 `{0}` 剩余秒数占位符与 MiniMessage 富文本。
 
 ---
 

@@ -45,6 +45,8 @@ command:
 teleport:
   warmup-start: "<gray>正在准备传送，请在 <yellow>{0}</yellow> 秒内保持静止..."
   warmup-tick: "<yellow>传送倒计时：<white>{0}</white> 秒"
+  warmup-title: "<gradient:#38BDF8:#818CF8><bold>正在传送</bold></gradient>"
+  warmup-subtitle: "<gray>剩余 <yellow>{0}</yellow> 秒，请保持静止"
   warmup-cancelled-move: "<red>检测到移动，已取消传送。"
   warmup-cancelled-damage: "<red>检测到受到伤害，已取消传送。"
   warmup-cancelled-other: "<red>传送已被取消。"

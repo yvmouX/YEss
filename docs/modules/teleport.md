@@ -111,6 +111,8 @@ modules:
 | `rtp.cancel-on-move` | Boolean | `true` | `/rtp` 读条期间移动是否取消 |
 | `rtp.cancel-on-damage` | Boolean | `true` | `/rtp` 读条期间受伤是否取消 |
 
+> `/back` 与 `/rtp` 等预热倒计时每秒展示模式（`ACTION_BAR` / `TITLE` / `SUBTITLE` / `CHAT` / `NONE`）与全套传送音效（`warmup-tick` / `complete` / `cancelled`）在核心 `config.yml` 的 `teleport:` 节点统一配置，详见 [架构与开发者指南](../architecture.md)。
+
 ### 典型 YAML 配置示例（仅保留 `/back` 与 `/rtp`）
 
 ```yaml

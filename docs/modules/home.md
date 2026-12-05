@@ -85,6 +85,8 @@ modules:
 | `teleport.safe-location` | Boolean | `true` | 落地前是否启用同区块安全落点检查 |
 | `messages.*` | Section | 见模板 | 模块专属 MiniMessage 文案，含点击直传列表模板 `list-entry` / `list-entry-other` |
 
+> 预热倒计时每秒展示模式（`ACTION_BAR` / `TITLE` / `SUBTITLE` / `CHAT` / `NONE`）与全套传送音效（`warmup-tick` / `complete` / `cancelled`）在核心 `config.yml` 的 `teleport:` 节点统一配置，详见 [架构与开发者指南](../architecture.md)。
+
 ### 典型 YAML 配置示例
 
 ```yaml

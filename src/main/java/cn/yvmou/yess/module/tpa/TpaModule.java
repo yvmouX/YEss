@@ -5,15 +5,19 @@ import cn.yvmou.ylib.command.context.CommandContext;
 import cn.yvmou.ylib.command.tree.CommandNode;
 import cn.yvmou.ylib.module.ModuleContext;
 import cn.yvmou.yess.YEssPlugin;
+import cn.yvmou.yess.core.CoreConfig;
 import cn.yvmou.yess.core.EssModule;
 import cn.yvmou.yess.core.ModuleIds;
 import cn.yvmou.yess.core.ServerLocation;
+import cn.yvmou.yess.core.SoundEffects;
 import cn.yvmou.yess.sync.CrossServerMessage;
 import cn.yvmou.yess.sync.CrossServerTeleportService;
 import cn.yvmou.yess.sync.NetworkPlayer;
 import cn.yvmou.yess.sync.TeleportOptions;
 import org.bukkit.Bukkit;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -77,6 +81,9 @@ public final class TpaModule extends EssModule implements Listener {
         context.registerCommand(buildTpacceptCommand());
         context.registerCommand(buildTpdenyCommand());
         context.registerCommand(buildTptoggleCommand());
+
+        // 注册 %yess_tptoggle% 占位符（模块停用时由 EssModule 自动注销）
+        registerPlaceholder("tptoggle", this::resolveTogglePlaceholder);
 
         subscribeCrossServer(ACTION_REQUEST, this::handleRemoteRequest);
         subscribeCrossServer(ACTION_REQUEST_FAILED, this::handleRemoteRequestFailed);
@@ -586,8 +593,56 @@ public final class TpaModule extends EssModule implements Listener {
         requireContext().runTask(target, () -> {
             if (target.isOnline()) {
                 send(target, key, req.requesterName(), req.requesterServer(), sec);
+                playRequestSound(target);
             }
         });
+    }
+
+    @NotNull
+    private String resolveTogglePlaceholder(@Nullable OfflinePlayer player) {
+        if (player == null) {
+            return allowedPlaceholderText();
+        }
+        return isBlockingRequests(player.getUniqueId()) ? blockedPlaceholderText() : allowedPlaceholderText();
+    }
+
+    @NotNull
+    private String blockedPlaceholderText() {
+        return moduleConfig().getString("papi.blocked", "true");
+    }
+
+    @NotNull
+    private String allowedPlaceholderText() {
+        return moduleConfig().getString("papi.allowed", "false");
+    }
+
+    @Nullable
+    CoreConfig.SoundSpec resolveRequestSound() {
+        ConfigurationSection sec = moduleConfig().getConfigurationSection("sound");
+        if (sec != null && sec.getBoolean("override", false)) {
+            if (!sec.getBoolean("enabled", true)) {
+                return null;
+            }
+            CoreConfig.SoundSpec coreDefault = coreConfig().teleport().sounds().tpaRequest();
+            CoreConfig.SoundSpec spec = CoreConfig.SoundSpec.fromConfig(
+                    moduleConfig(), "sound",
+                    coreDefault.sound(), coreDefault.volume(), coreDefault.pitch()
+            );
+            return spec.isPlayable() ? spec : null;
+        }
+        CoreConfig.TeleportSounds coreSounds = coreConfig().teleport().sounds();
+        if (!coreSounds.enabled()) {
+            return null;
+        }
+        CoreConfig.SoundSpec spec = coreSounds.tpaRequest();
+        return spec.isPlayable() ? spec : null;
+    }
+
+    private void playRequestSound(@NotNull Player target) {
+        CoreConfig.SoundSpec spec = resolveRequestSound();
+        if (spec != null) {
+            SoundEffects.play(target, spec);
+        }
     }
 
     private void sendRemoteFailure(

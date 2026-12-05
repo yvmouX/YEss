@@ -96,6 +96,37 @@ teleport:
   cancel-on-damage: true
   # 是否默认启用安全落点检查
   safe-location-check: true
+  # 预热倒计时视觉展示模式（预热期间每秒刷新一次，模板位于 lang/messages_*.yml）：
+  #   ACTION_BAR - 动作栏显示（默认，不刷屏，使用 teleport.warmup-tick）
+  #   TITLE      - 屏幕中央主标题 + 副标题（使用 teleport.warmup-title 与 teleport.warmup-subtitle）
+  #   SUBTITLE   - 仅显示屏幕副标题（使用 teleport.warmup-tick）
+  #   CHAT       - 聊天栏每秒推送（使用 teleport.warmup-tick）
+  #   NONE       - 关闭每秒倒计时视觉刷新（仅保留开始/取消/完成消息）
+  warmup-display: "ACTION_BAR"
+  # 全套传送音效配置（支持点分资源键如 block.note_block.banjo 及旧式枚举名如 BLOCK_NOTE_BLOCK_BANJO；sound 留空表示静音该项）
+  sounds:
+    # 是否启用传送与 TPA 音效总开关
+    enabled: true
+    # 读条倒计时每秒提示音
+    warmup-tick:
+      sound: "block.note_block.banjo"
+      volume: 0.7
+      pitch: 1.0
+    # 同服传送成功 / 跨服落地传送成功音效
+    complete:
+      sound: "entity.enderman.teleport"
+      volume: 0.8
+      pitch: 1.0
+    # 因移动、受伤或取消导致预热中断时的音效
+    cancelled:
+      sound: "entity.item.break"
+      volume: 0.8
+      pitch: 0.9
+    # 玩家收到 /tpa 或 /tpahere 互传请求时的提示音（modules/tpa.yml 可单独覆盖）
+    tpa-request:
+      sound: "entity.experience_orb.pickup"
+      volume: 0.8
+      pitch: 1.2
 
 # ------------------------------------------------------------------------------
 # 模块总开关（全部默认 false；启用后可通过 /yess module enable|disable <id> 动态控制）

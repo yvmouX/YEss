@@ -293,15 +293,17 @@ sequenceDiagram
     participant S2 as survival-2 (CrossServerTeleportService)
 
     P->>S1: 发起跨服传送 (如 /home base 或 /tpa Bob)
-    Note over S1: 1. 在实体线程执行读条预热<br/>检测移动(>0.25格)与受伤取消
+    Note over S1: 1. 在实体线程执行读条预热<br/>每秒刷新倒计时(ACTION_BAR/TITLE/SUBTITLE/CHAT/NONE)+warmup-tick 音<br/>检测移动(>0.25格)与受伤取消(+cancelled 音)
     Note over S1: 2. 触发 PreTeleportHook<br/>(供 teleport 记录 /back 返回点)
     S1->>DB: 3. 异步写入 pending_teleports 落地票据 (TTL 30s)
     S1->>Proxy: 4. 发送 BungeeCord Connect(survival-2)
     Proxy->>S2: 5. 玩家连接切入 survival-2
     S2->>DB: 6. PlayerJoinEvent 异步事务原子领取并删除票据
     Note over S2: 7. 延迟 2 tick 切回实体线程<br/>在目标区块区域线程执行安全落点修正
-    S2->>P: 8. teleportAsync 异步精准落地并触发 PostTeleportHook
+    S2->>P: 8. teleportAsync 异步精准落地、播放 complete 音并触发 PostTeleportHook
 ```
+
+> 预热倒计时视觉模式（`teleport.warmup-display`）与全套音效（`teleport.sounds.*`，含 `warmup-tick`、`complete`、`cancelled`、`tpa-request`）在核心 `config.yml` 的 `teleport:` 节点统一配置，详见 [架构与开发者指南](architecture.md)。若传送参数启用 `TeleportOptions.silent()`，将静默跳过倒计时视觉刷新与全部音效。
 
 **跨服寻人传送（`teleportToPlayer`）**：当目标玩家在远端服时，源服先向目标服发送 `_core#tp_locate_req`，目标服在目标玩家实体线程安全读取实时 `ServerLocation` 后回复 `_core#tp_locate_res`（3 秒超时），源服拿到精确坐标后再走上述跨服落地管线。
 

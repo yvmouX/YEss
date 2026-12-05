@@ -80,6 +80,8 @@ modules:
 | `respawn.respect-bed-spawn` | Boolean | `true` | 若玩家存在有效床或重生锚重生点，是否优先使用原版重生点而非主城 |
 | `messages.*` | Section | 见模板 | 模块专属 MiniMessage 提示文案（省略 `messages.prefix` 时继承核心前缀） |
 
+> 预热倒计时每秒展示模式（`ACTION_BAR` / `TITLE` / `SUBTITLE` / `CHAT` / `NONE`）与全套传送音效（`warmup-tick` / `complete` / `cancelled`）在核心 `config.yml` 的 `teleport:` 节点统一配置，详见 [架构与开发者指南](../architecture.md)。`first-join` 静默传送默认跳过倒计时与音效。
+
 ### 典型 YAML 配置示例
 
 ```yaml

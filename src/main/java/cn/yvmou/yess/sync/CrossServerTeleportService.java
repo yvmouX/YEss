@@ -7,7 +7,9 @@ import cn.yvmou.ylib.scheduler.UniversalTask;
 import cn.yvmou.yess.core.CoreConfig;
 import cn.yvmou.yess.core.PendingTeleport;
 import cn.yvmou.yess.core.ServerLocation;
+import cn.yvmou.yess.core.SoundEffects;
 import cn.yvmou.yess.storage.StorageManager;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -96,6 +98,16 @@ public final class CrossServerTeleportService implements Listener {
         void afterTeleport(@NotNull Player player, @NotNull ServerLocation to, @Nullable String reason);
     }
 
+    @FunctionalInterface
+    public interface WarmupTickHook {
+        void onWarmupTick(
+                @NotNull Player player,
+                int secondsRemaining,
+                @NotNull CoreConfig.WarmupDisplayMode displayMode,
+                @Nullable String reason
+        );
+    }
+
     private final StorageManager storage;
     private final CrossServerService crossServer;
     private final NetworkPlayerTracker playerTracker;
@@ -108,6 +120,7 @@ public final class CrossServerTeleportService implements Listener {
     private final Map<String, CompletableFuture<Optional<ServerLocation>>> pendingLocateQueries = new ConcurrentHashMap<>();
     private final List<PreTeleportHook> preHooks = new CopyOnWriteArrayList<>();
     private final List<PostTeleportHook> postHooks = new CopyOnWriteArrayList<>();
+    private final List<WarmupTickHook> warmupTickHooks = new CopyOnWriteArrayList<>();
 
     private volatile BusSubscription locateReqSub;
     private volatile BusSubscription locateResSub;
@@ -158,7 +171,7 @@ public final class CrossServerTeleportService implements Listener {
             locateResSub = null;
         }
         for (UUID uuid : activeWarmups.keySet()) {
-            cancelWarmup(uuid, TeleportResult.FAILED);
+            cancelWarmupInternal(uuid, TeleportResult.FAILED, false);
         }
         activeWarmups.clear();
         for (CompletableFuture<Optional<ServerLocation>> f : pendingLocateQueries.values()) {
@@ -167,6 +180,7 @@ public final class CrossServerTeleportService implements Listener {
         pendingLocateQueries.clear();
         preHooks.clear();
         postHooks.clear();
+        warmupTickHooks.clear();
     }
 
     // ==================== 钩子注册 ====================
@@ -183,6 +197,13 @@ public final class CrossServerTeleportService implements Listener {
         Objects.requireNonNull(hook, "hook must not be null");
         postHooks.add(hook);
         return () -> postHooks.remove(hook);
+    }
+
+    @NotNull
+    public AutoCloseable registerWarmupTickHook(@NotNull WarmupTickHook hook) {
+        Objects.requireNonNull(hook, "hook must not be null");
+        warmupTickHooks.add(hook);
+        return () -> warmupTickHooks.remove(hook);
     }
 
     // ==================== 公开传送 API ====================
@@ -263,10 +284,10 @@ public final class CrossServerTeleportService implements Listener {
             session.origin = player.getLocation().clone();
             if (!options.silent()) {
                 messages.send(player, "teleport.warmup-start", warmupSec);
-                messages.sendActionBar(player, "teleport.warmup-tick", warmupSec);
+                emitWarmupTick(player, session, warmupSec);
             }
             final int checkInterval = 5;
-            session.task = scheduler.runTimer(player, () -> {
+            session.assignTask(scheduler.runTimer(player, () -> {
                 if (activeWarmups.get(uuid) != session) {
                     session.cancelTask();
                     return;
@@ -283,6 +304,9 @@ public final class CrossServerTeleportService implements Listener {
                 if (session.remainingTicks <= 0) {
                     if (activeWarmups.remove(uuid, session)) {
                         session.cancelTask();
+                        if (!options.silent()) {
+                            clearWarmupDisplayIfNeeded(player, configSupplier.get().teleport().warmupDisplay());
+                        }
                         executeTeleportNow(player, destination, options).whenComplete((res, err) -> {
                             if (err != null) {
                                 resultFuture.complete(TeleportResult.FAILED);
@@ -296,11 +320,9 @@ public final class CrossServerTeleportService implements Listener {
                 int secLeft = (session.remainingTicks + 19) / 20;
                 if (secLeft != session.lastDisplayedSecond) {
                     session.lastDisplayedSecond = secLeft;
-                    if (!options.silent()) {
-                        messages.sendActionBar(player, "teleport.warmup-tick", secLeft);
-                    }
+                    emitWarmupTick(player, session, secLeft);
                 }
-            }, checkInterval, () -> cancelWarmup(uuid, TeleportResult.CANCELLED_QUIT), checkInterval);
+            }, checkInterval, () -> cancelWarmup(uuid, TeleportResult.CANCELLED_QUIT), checkInterval));
         });
 
         return resultFuture;
@@ -377,18 +399,36 @@ public final class CrossServerTeleportService implements Listener {
     }
 
     public boolean cancelWarmup(@NotNull UUID playerUuid, @NotNull TeleportResult reason) {
+        return cancelWarmupInternal(playerUuid, reason, true);
+    }
+
+    private boolean cancelWarmupInternal(@NotNull UUID playerUuid, @NotNull TeleportResult reason, boolean notifyPlayer) {
         WarmupSession session = activeWarmups.remove(playerUuid);
         if (session == null) {
             return false;
         }
         session.cancelTask();
-        if (!session.options.silent() && session.player.isOnline()) {
+        if (notifyPlayer && !session.options.silent() && reason != TeleportResult.CANCELLED_QUIT && session.player.isOnline()) {
             String key = switch (reason) {
                 case CANCELLED_MOVE -> "teleport.warmup-cancelled-move";
                 case CANCELLED_DAMAGE -> "teleport.warmup-cancelled-damage";
                 default -> "teleport.warmup-cancelled-other";
             };
-            messages.send(session.player, key);
+            Player player = session.player;
+            try {
+                // 严格切回玩家实体线程清理视觉提示并播放取消音效（100% Folia/Canvas 线程安全）
+                scheduler.runTask(player, () -> {
+                    if (!player.isOnline()) {
+                        return;
+                    }
+                    CoreConfig.TeleportSettings tpCfg = configSupplier.get().teleport();
+                    clearWarmupDisplayIfNeeded(player, tpCfg.warmupDisplay());
+                    messages.send(player, key);
+                    playConfiguredSound(player, tpCfg.sounds(), tpCfg.sounds().cancelled());
+                });
+            } catch (RuntimeException ignored) {
+                // 插件关闭阶段无法提交新调度任务时安全忽略
+            }
         }
         session.future.complete(reason);
         return true;
@@ -564,7 +604,9 @@ public final class CrossServerTeleportService implements Listener {
             scheduler.runTask(player, () -> {
                 firePostHooks(player, finalDest, reason);
                 if (!silent && player.isOnline()) {
+                    CoreConfig.TeleportSettings tpCfg = configSupplier.get().teleport();
                     messages.send(player, crossServerLanding ? "teleport.cross-server-landed" : "teleport.success");
+                    playConfiguredSound(player, tpCfg.sounds(), tpCfg.sounds().complete());
                 }
                 future.complete(TeleportResult.SUCCESS);
             });
@@ -694,6 +736,76 @@ public final class CrossServerTeleportService implements Listener {
         future.complete(Optional.ofNullable(loc));
     }
 
+    private void emitWarmupTick(@NotNull Player player, @NotNull WarmupSession session, int secLeft) {
+        if (session.options.silent() || !player.isOnline()) {
+            return;
+        }
+        CoreConfig.TeleportSettings tpCfg = configSupplier.get().teleport();
+        CoreConfig.WarmupDisplayMode mode = tpCfg.warmupDisplay();
+        renderWarmupDisplay(player, mode, secLeft);
+        playConfiguredSound(player, tpCfg.sounds(), tpCfg.sounds().warmupTick());
+        fireWarmupTickHooks(player, secLeft, mode, session.options.reason());
+    }
+
+    private void renderWarmupDisplay(
+            @NotNull Player player,
+            @NotNull CoreConfig.WarmupDisplayMode mode,
+            int secLeft
+    ) {
+        switch (mode) {
+            case ACTION_BAR -> messages.sendActionBar(player, "teleport.warmup-tick", secLeft);
+            case TITLE -> messages.sendTitle(player, "teleport.warmup-title", "teleport.warmup-subtitle", 0, 25, 5, secLeft);
+            case SUBTITLE -> messages.sendTitle(player, null, "teleport.warmup-tick", 0, 25, 5, secLeft);
+            case CHAT -> messages.send(player, "teleport.warmup-tick", secLeft);
+            case NONE -> {
+                // NONE 模式下仅保留开始/取消/完成消息，不推送每秒倒计时视觉刷新
+            }
+        }
+    }
+
+    private static void clearWarmupDisplayIfNeeded(
+            @NotNull Player player,
+            @NotNull CoreConfig.WarmupDisplayMode mode
+    ) {
+        if (mode == CoreConfig.WarmupDisplayMode.TITLE || mode == CoreConfig.WarmupDisplayMode.SUBTITLE) {
+            try {
+                player.clearTitle();
+            } catch (Throwable ignored) {
+            }
+        } else if (mode == CoreConfig.WarmupDisplayMode.ACTION_BAR) {
+            try {
+                player.sendActionBar(Component.empty());
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static void playConfiguredSound(
+            @NotNull Player player,
+            @NotNull CoreConfig.TeleportSounds sounds,
+            @NotNull CoreConfig.SoundSpec spec
+    ) {
+        if (!sounds.enabled() || !spec.isPlayable()) {
+            return;
+        }
+        SoundEffects.play(player, spec);
+    }
+
+    private void fireWarmupTickHooks(
+            @NotNull Player player,
+            int secLeft,
+            @NotNull CoreConfig.WarmupDisplayMode mode,
+            @Nullable String reason
+    ) {
+        for (WarmupTickHook hook : warmupTickHooks) {
+            try {
+                hook.onWarmupTick(player, secLeft, mode, reason);
+            } catch (Throwable ex) {
+                logger.log(Level.WARNING, "执行 WarmupTickHook 异常", ex);
+            }
+        }
+    }
+
     private void firePreHooks(Player player, ServerLocation from, ServerLocation to, @Nullable String reason) {
         for (PreTeleportHook hook : preHooks) {
             try {
@@ -737,7 +849,8 @@ public final class CrossServerTeleportService implements Listener {
         int remainingTicks;
         int lastDisplayedSecond;
         Location origin;
-        volatile UniversalTask task;
+        private volatile boolean cancelled;
+        private volatile UniversalTask task;
 
         WarmupSession(
                 Player player,
@@ -758,7 +871,15 @@ public final class CrossServerTeleportService implements Listener {
             this.future = future;
         }
 
+        void assignTask(@NotNull UniversalTask newTask) {
+            this.task = newTask;
+            if (cancelled) {
+                cancelTask();
+            }
+        }
+
         void cancelTask() {
+            cancelled = true;
             UniversalTask t = task;
             task = null;
             if (t != null) {

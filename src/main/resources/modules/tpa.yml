@@ -11,7 +11,7 @@ request-cooldown-seconds: 5
 # 请求超时过期时是否向双方发送提醒
 notify-on-expire: true
 
-# 接受后执行传送的预热与安全落点参数
+# 接受后执行传送的预热与安全落点参数（倒计时展示模式与通用音效在核心 config.yml 的 teleport 节统一配置）
 teleport:
   # 传送前读条秒数（0 表示立即传送，yess.tpa.bypass-warmup 跳过）
   warmup-seconds: 3
@@ -21,6 +21,22 @@ teleport:
   cancel-on-damage: true
   # 是否启用安全落点检查
   safe-location: true
+
+# 收到 /tpa 或 /tpahere 请求时的提示音覆盖（默认沿用核心 config.yml 的 teleport.sounds.tpa-request）
+# 如需针对 TPA 模块单独静音或自定义音效，将 override 设为 true 后调整下方参数即可
+sound:
+  override: false
+  enabled: true
+  sound: "entity.experience_orb.pickup"
+  volume: 0.8
+  pitch: 1.2
+
+# PlaceholderAPI 占位符 %yess_tptoggle% 返回值（反映玩家是否已开启传送请求免打扰/拒收状态）
+papi:
+  # 已开启免打扰（屏蔽/拒收其他玩家的传送请求）时的返回值
+  blocked: "true"
+  # 未开启免打扰（允许正常接收传送请求，默认状态）时的返回值
+  allowed: "false"
 
 # 模块专属消息（MiniMessage 格式；省略 prefix 则自动继承核心前缀）
 messages:

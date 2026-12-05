@@ -100,7 +100,7 @@ YEss 基于自研基础框架 **[YLib](https://github.com/yvmouX/YLib)** 构建�
 | 传送组 | `spawn` | 主城与重生点 | 全局跨服/本服主城、首登与死亡重生回城（`/setspawn` `/spawn`） | [spawn.md](docs/modules/spawn.md) |
 | 传送组 | `home` | 玩家之家 | 跨服家园、动态权限上限、世界黑名单、点击直传（`/sethome` `/home` `/delhome` `/homes`） | [home.md](docs/modules/home.md) |
 | 传送组 | `warp` | 公共地标 | 跨服公共地标、多词描述、可选独立地标权限（`/setwarp` `/warp` `/delwarp` `/warps`） | [warp.md](docs/modules/warp.md) |
-| 传送组 | `tpa` | 传送请求 | 全网跨服互传请求、可点击接受/拒绝按钮、免打扰开关（`/tpa` `/tpahere` `/tpaccept` `/tpdeny` `/tptoggle`） | [tpa.md](docs/modules/tpa.md) |
+| 传送组 | `tpa` | 传送请求 | 全网跨服互传请求、可点击接受/拒绝按钮、请求提示音与免打扰开关（`/tpa` `/tpahere` `/tpaccept` `/tpdeny` `/tptoggle` + `%yess_tptoggle%`） | [tpa.md](docs/modules/tpa.md) |
 | 传送组 | `teleport` | 通用传送工具 | 6 子开关：跨服 `/tp` `/tphere`、`/tppos`、`/top`、跨服 `/back`、异步安全 `/rtp` | [teleport.md](docs/modules/teleport.md) |
 | 实用工具组 | `workbench` | 便携工作站与容器 | 10 子开关：`/craft` `/ec` `/anvil` `/smithing` `/grindstone` `/loom` `/stonecutter` `/cartography` `/trash` + 防刷手持潜影盒直开 | [workbench.md](docs/modules/workbench.md) |
 | 实用工具组 | `player-utility` | 玩家便利工具 | 15 子开关：`/glow` `/nv` `/hat` `/heal` `/feed` `/fly` `/god` `/speed` `/repair` `/clear` `/suicide` `/ptime` `/pweather` `/ping` `/near` | [player-utility.md](docs/modules/player-utility.md) |

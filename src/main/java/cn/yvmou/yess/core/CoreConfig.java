@@ -3,6 +3,7 @@ package cn.yvmou.yess.core;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -47,11 +48,126 @@ public record CoreConfig(
         }
     }
 
+    /**
+     * 传送预热每秒倒计时的视觉展示模式。
+     */
+    public enum WarmupDisplayMode {
+        ACTION_BAR,
+        TITLE,
+        SUBTITLE,
+        CHAT,
+        NONE;
+
+        @NotNull
+        public static WarmupDisplayMode parse(@Nullable String raw) {
+            if (raw == null || raw.isBlank()) {
+                return ACTION_BAR;
+            }
+            String normalized = raw.trim().toUpperCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
+            if ("ACTIONBAR".equals(normalized)) {
+                return ACTION_BAR;
+            }
+            try {
+                return WarmupDisplayMode.valueOf(normalized);
+            } catch (IllegalArgumentException ignored) {
+                return ACTION_BAR;
+            }
+        }
+    }
+
+    /**
+     * 单条音效配置（支持点分资源键、旧式枚举名与留空静音）。
+     */
+    public record SoundSpec(
+            @NotNull String sound,
+            float volume,
+            float pitch
+    ) {
+        public static final SoundSpec SILENT = new SoundSpec("", 0.0f, 1.0f);
+
+        public boolean isPlayable() {
+            return !sound.isBlank() && volume > 0.0f;
+        }
+
+        @NotNull
+        public static SoundSpec fromConfig(
+                @Nullable ConfigurationSection parent,
+                @NotNull String key,
+                @NotNull String defaultSound,
+                float defaultVolume,
+                float defaultPitch
+        ) {
+            if (parent == null || !parent.contains(key)) {
+                return new SoundSpec(defaultSound, defaultVolume, defaultPitch);
+            }
+            if (parent.isString(key)) {
+                String raw = parent.getString(key, "");
+                return new SoundSpec(raw == null ? "" : raw.trim(), defaultVolume, defaultPitch);
+            }
+            ConfigurationSection sec = parent.getConfigurationSection(key);
+            if (sec == null) {
+                return new SoundSpec(defaultSound, defaultVolume, defaultPitch);
+            }
+            if (sec.contains("enabled") && !sec.getBoolean("enabled", true)) {
+                return SILENT;
+            }
+            String rawSound;
+            if (sec.contains("sound")) {
+                rawSound = sec.getString("sound", "");
+            } else if (sec.contains("name")) {
+                rawSound = sec.getString("name", "");
+            } else {
+                rawSound = defaultSound;
+            }
+            float vol = (float) Math.max(0.0, sec.getDouble("volume", defaultVolume));
+            float pitch = (float) Math.max(0.1, Math.min(2.0, sec.getDouble("pitch", defaultPitch)));
+            return new SoundSpec(rawSound == null ? "" : rawSound.trim(), vol, pitch);
+        }
+    }
+
+    /**
+     * 核心传送管线与 TPA 互传请求共享音效组。
+     */
+    public record TeleportSounds(
+            boolean enabled,
+            @NotNull SoundSpec warmupTick,
+            @NotNull SoundSpec complete,
+            @NotNull SoundSpec cancelled,
+            @NotNull SoundSpec tpaRequest
+    ) {
+        public static final TeleportSounds DEFAULTS = new TeleportSounds(
+                true,
+                new SoundSpec("block.note_block.banjo", 0.7f, 1.0f),
+                new SoundSpec("entity.enderman.teleport", 0.8f, 1.0f),
+                new SoundSpec("entity.item.break", 0.8f, 0.9f),
+                new SoundSpec("entity.experience_orb.pickup", 0.8f, 1.2f)
+        );
+
+        @NotNull
+        public static TeleportSounds fromSection(@Nullable ConfigurationSection soundsSec) {
+            if (soundsSec == null) {
+                return DEFAULTS;
+            }
+            boolean enabled = soundsSec.getBoolean("enabled", true);
+            SoundSpec warmupTick = SoundSpec.fromConfig(soundsSec, "warmup-tick",
+                    DEFAULTS.warmupTick.sound(), DEFAULTS.warmupTick.volume(), DEFAULTS.warmupTick.pitch());
+            SoundSpec complete = SoundSpec.fromConfig(soundsSec, "complete",
+                    DEFAULTS.complete.sound(), DEFAULTS.complete.volume(), DEFAULTS.complete.pitch());
+            SoundSpec cancelled = SoundSpec.fromConfig(soundsSec, "cancelled",
+                    DEFAULTS.cancelled.sound(), DEFAULTS.cancelled.volume(), DEFAULTS.cancelled.pitch());
+            SoundSpec tpaRequest = SoundSpec.fromConfig(soundsSec, "tpa-request",
+                    DEFAULTS.tpaRequest.sound(), DEFAULTS.tpaRequest.volume(), DEFAULTS.tpaRequest.pitch());
+            return new TeleportSounds(enabled, warmupTick, complete, cancelled, tpaRequest);
+        }
+    }
+
     public record TeleportSettings(
             int defaultWarmupSeconds,
             boolean cancelOnMove,
             boolean cancelOnDamage,
-            boolean safeLocationCheck
+            boolean safeLocationCheck,
+            @NotNull WarmupDisplayMode warmupDisplay,
+            @NotNull TeleportSounds sounds
     ) {
     }
 
@@ -126,11 +242,17 @@ public record CoreConfig(
         int playtimeFlush = Math.max(10, cfg.getInt("profile.playtime-flush-interval-seconds", 60));
 
         ConfigurationSection tp = cfg.getConfigurationSection("teleport");
+        WarmupDisplayMode warmupDisplay = tp == null
+                ? WarmupDisplayMode.ACTION_BAR
+                : WarmupDisplayMode.parse(tp.getString("warmup-display", "ACTION_BAR"));
+        TeleportSounds tpSounds = TeleportSounds.fromSection(tp == null ? null : tp.getConfigurationSection("sounds"));
         TeleportSettings tpSettings = new TeleportSettings(
                 tp == null ? 0 : Math.max(0, tp.getInt("default-warmup-seconds", 0)),
                 tp == null || tp.getBoolean("cancel-on-move", true),
                 tp == null || tp.getBoolean("cancel-on-damage", true),
-                tp == null || tp.getBoolean("safe-location-check", true)
+                tp == null || tp.getBoolean("safe-location-check", true),
+                warmupDisplay,
+                tpSounds
         );
 
         Map<String, Boolean> moduleMap = new LinkedHashMap<>();

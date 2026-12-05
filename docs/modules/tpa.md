@@ -11,8 +11,9 @@
 - **配置文件**：`plugins/YEss/modules/tpa.yml`
 - **核心能力**：
   - **全网跨服玩家互传请求**：支持 `/tpa`（我传到你）与 `/tpahere`（你传到我）两种方向，通过 `NetworkPlayerTracker` 实现全网在线玩家自动 Tab 补全与智能跨服路由。
-  - **富文本交互按钮**：接收方收到请求后，聊天栏直接呈现携带 MiniMessage `<click:run_command:'/tpaccept ...'>` 与 `<click:run_command:'/tpdeny ...'>` 的 `[接受]` / `[拒绝]` 按钮，支持同时存在多个待处理请求时按玩家名精准处理。
-  - **完整防骚扰与状态机**：内置请求超时自动过期提醒（后台每 2 秒巡检）、防重复发请求、发请求冷却以及持久化且跨服实时同步的 `/tptoggle` 免打扰开关。
+  - **富文本交互按钮与请求提示音**：接收方收到本地或跨服请求后，聊天栏直接呈现携带 MiniMessage `<click:run_command:'/tpaccept ...'>` 与 `<click:run_command:'/tpdeny ...'>` 的 `[接受]` / `[拒绝]` 按钮，并在实体线程播放提示音（默认沿用核心 `config.yml` 的 `teleport.sounds.tpa-request`，支持在 `modules/tpa.yml` 单独覆盖）。
+  - **完整防骚扰、状态机与 PAPI**：内置请求超时自动过期提醒（后台每 2 秒巡检）、防重复发请求、发请求冷却、持久化且跨服实时同步的 `/tptoggle` 免打扰开关，以及同步反映屏蔽状态的 `%yess_tptoggle%` 占位符。
+  - **统一读条视觉与音效**：接受请求后的传送读条每秒展示模式（`ACTION_BAR` / `TITLE` / `SUBTITLE` / `CHAT` / `NONE`）与预热/取消/完成音效统一由核心 `config.yml` 的 `teleport:` 节点控制。
 - **共存建议**：
   - 若服务器已使用 `HuskHomes` 的 `/tpa` / `/tpahere` 功能，保持本模块 `false` 即可完全零冲突。
 
@@ -26,7 +27,7 @@
 /yess module enable tpa
 ```
 
-启用后自动释放 `plugins/YEss/modules/tpa.yml`、注册 5 个命令与 6 个跨服动作监听，并加载在线玩家的 `tptoggle` 持久化状态。
+启用后自动释放 `plugins/YEss/modules/tpa.yml`、注册 5 个命令、6 个跨服动作监听与 `%yess_tptoggle%` 占位符，并加载在线玩家的 `tptoggle` 持久化状态。
 
 ### 方式二：修改 `config.yml`
 
@@ -74,7 +75,16 @@ modules:
 | `teleport.cancel-on-move` | Boolean | `true` | 读条期间移动超过 `0.25` 格是否取消传送 |
 | `teleport.cancel-on-damage` | Boolean | `true` | 读条期间受伤是否取消传送 |
 | `teleport.safe-location` | Boolean | `true` | 落地前是否启用同区块安全落点检查 |
+| `sound.override` | Boolean | `false` | `false` 时直接沿用核心 `config.yml` 的 `teleport.sounds.enabled` 与 `teleport.sounds.tpa-request`；设为 `true` 后启用下方模块独立音效覆盖 |
+| `sound.enabled` | Boolean | `true` | 仅在 `sound.override: true` 时生效：是否开启收到请求提示音 |
+| `sound.sound` | String | `"entity.experience_orb.pickup"` | 仅在 `sound.override: true` 时生效：提示音资源键（支持点分键与旧枚举名兼容，留空静音） |
+| `sound.volume` | Float | `0.8` | 仅在 `sound.override: true` 时生效：音量 |
+| `sound.pitch` | Float | `1.2` | 仅在 `sound.override: true` 时生效：音调（`0.1 ~ 2.0`） |
+| `papi.blocked` | String | `"true"` | 玩家开启免打扰（屏蔽/拒收传送请求）时 `%yess_tptoggle%` 的返回值 |
+| `papi.allowed` | String | `"false"` | 玩家未开启免打扰（允许接收传送请求，默认状态）时 `%yess_tptoggle%` 的返回值 |
 | `messages.*` | Section | 见模板 | 全部发起、跨服发起、收到请求（含 `[接受]`/`[拒绝]` 点击按钮）、同意、拒绝、过期与免打扰文案 |
+
+> 预热倒计时每秒展示模式（`teleport.warmup-display`）与通用传送音效（`teleport.sounds.warmup-tick` / `complete` / `cancelled` / `tpa-request`）位于核心 `config.yml` 的 `teleport:` 节点，详见 [架构与开发者指南](../architecture.md)。
 
 ### 典型 YAML 配置示例
 
@@ -88,6 +98,17 @@ teleport:
   cancel-on-move: true
   cancel-on-damage: true
   safe-location: true
+
+sound:
+  override: false
+  enabled: true
+  sound: "entity.experience_orb.pickup"
+  volume: 0.8
+  pitch: 1.2
+
+papi:
+  blocked: "true"
+  allowed: "false"
 ```
 
 ---
@@ -114,7 +135,13 @@ teleport:
 
 ## 6. PlaceholderAPI 变量
 
-本模块**不注册额外专属 PlaceholderAPI 变量**。可结合核心变量 `%yess_player_server%`、`%yess_online_network%` 使用。
+启用 `tpa` 模块后自动注册以下 **1 个专属变量**（模块停用时自动注销，零残留）：
+
+| 占位符 | 语义说明 | 默认返回值 | 可自定义配置键 |
+| :--- | :--- | :--- | :--- |
+| `%yess_tptoggle%` | 反映玩家是否开启传送请求免打扰（屏蔽/拒收其他玩家的 `/tpa` 与 `/tpahere` 请求），跨服通过 `toggle_sync` 实时同步 | • 开启屏蔽（拒收请求）：`true`<br>• 允许接收（默认状态 / 空玩家）：`false` | `papi.blocked` / `papi.allowed`（位于 `modules/tpa.yml`，支持热重载） |
+
+可搭配核心变量 `%yess_player_server%`、`%yess_online_network%` 以及菜单插件条件判断使用（例如判断 `%yess_tptoggle% == "true"` 显示「已禁用传送请求」，否则显示「已启用传送请求」）。
 
 ---
 

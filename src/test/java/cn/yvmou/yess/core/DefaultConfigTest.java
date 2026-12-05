@@ -71,6 +71,60 @@ class DefaultConfigTest {
                 assertTrue(zh.isString(key), "messages_zh_CN.yml missing key: " + key);
             }
         }
+        assertTrue(zh.isString("teleport.warmup-title"), "messages_zh_CN.yml missing teleport.warmup-title");
+        assertTrue(zh.isString("teleport.warmup-subtitle"), "messages_zh_CN.yml missing teleport.warmup-subtitle");
+        assertTrue(en.isString("teleport.warmup-title"), "messages_en_US.yml missing teleport.warmup-title");
+        assertTrue(en.isString("teleport.warmup-subtitle"), "messages_en_US.yml missing teleport.warmup-subtitle");
+    }
+
+    @Test
+    void teleportConfigParsesWarmupDisplayModesAndDefaultSounds() throws IOException {
+        YamlConfiguration yaml = loadResourceYaml("config.yml");
+        CoreConfig core = CoreConfig.from(yaml);
+        CoreConfig.TeleportSettings tp = core.teleport();
+
+        assertEquals(CoreConfig.WarmupDisplayMode.ACTION_BAR, tp.warmupDisplay());
+        assertTrue(tp.sounds().enabled());
+        assertEquals("block.note_block.banjo", tp.sounds().warmupTick().sound());
+        assertEquals("entity.enderman.teleport", tp.sounds().complete().sound());
+        assertEquals("entity.item.break", tp.sounds().cancelled().sound());
+        assertEquals("entity.experience_orb.pickup", tp.sounds().tpaRequest().sound());
+        assertTrue(tp.sounds().warmupTick().isPlayable());
+        assertTrue(tp.sounds().complete().isPlayable());
+        assertTrue(tp.sounds().cancelled().isPlayable());
+        assertTrue(tp.sounds().tpaRequest().isPlayable());
+
+        // 校验 5 种 warmup-display 枚举解析（含大小写、连字符、无分隔与非法值回退）
+        assertEquals(CoreConfig.WarmupDisplayMode.ACTION_BAR, CoreConfig.WarmupDisplayMode.parse("ACTION_BAR"));
+        assertEquals(CoreConfig.WarmupDisplayMode.ACTION_BAR, CoreConfig.WarmupDisplayMode.parse("action-bar"));
+        assertEquals(CoreConfig.WarmupDisplayMode.ACTION_BAR, CoreConfig.WarmupDisplayMode.parse("actionbar"));
+        assertEquals(CoreConfig.WarmupDisplayMode.TITLE, CoreConfig.WarmupDisplayMode.parse("title"));
+        assertEquals(CoreConfig.WarmupDisplayMode.SUBTITLE, CoreConfig.WarmupDisplayMode.parse("SUBTITLE"));
+        assertEquals(CoreConfig.WarmupDisplayMode.CHAT, CoreConfig.WarmupDisplayMode.parse("Chat"));
+        assertEquals(CoreConfig.WarmupDisplayMode.NONE, CoreConfig.WarmupDisplayMode.parse("none"));
+        assertEquals(CoreConfig.WarmupDisplayMode.ACTION_BAR, CoreConfig.WarmupDisplayMode.parse("unknown_mode"));
+        assertEquals(CoreConfig.WarmupDisplayMode.ACTION_BAR, CoreConfig.WarmupDisplayMode.parse(" "));
+        assertEquals(CoreConfig.WarmupDisplayMode.ACTION_BAR, CoreConfig.WarmupDisplayMode.parse(null));
+
+        // 校验自定义音效简写、name 兼容键与禁用/空串静音
+        YamlConfiguration custom = new YamlConfiguration();
+        custom.set("teleport.warmup-display", "TITLE");
+        custom.set("teleport.sounds.enabled", true);
+        custom.set("teleport.sounds.warmup-tick", "BLOCK_NOTE_BLOCK_BANJO");
+        custom.set("teleport.sounds.complete.name", "entity.player.levelup");
+        custom.set("teleport.sounds.complete.volume", 1.2);
+        custom.set("teleport.sounds.complete.pitch", 1.5);
+        custom.set("teleport.sounds.cancelled.sound", "");
+        custom.set("teleport.sounds.tpa-request.enabled", false);
+
+        CoreConfig customCfg = CoreConfig.from(custom);
+        assertEquals(CoreConfig.WarmupDisplayMode.TITLE, customCfg.teleport().warmupDisplay());
+        assertEquals("BLOCK_NOTE_BLOCK_BANJO", customCfg.teleport().sounds().warmupTick().sound());
+        assertEquals("entity.player.levelup", customCfg.teleport().sounds().complete().sound());
+        assertEquals(1.2f, customCfg.teleport().sounds().complete().volume(), 1e-4f);
+        assertEquals(1.5f, customCfg.teleport().sounds().complete().pitch(), 1e-4f);
+        assertFalse(customCfg.teleport().sounds().cancelled().isPlayable());
+        assertFalse(customCfg.teleport().sounds().tpaRequest().isPlayable());
     }
 
     private static YamlConfiguration loadResourceYaml(String path) throws IOException {

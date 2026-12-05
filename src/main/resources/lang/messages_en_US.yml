@@ -45,6 +45,8 @@ command:
 teleport:
   warmup-start: "<gray>Teleporting in <yellow>{0}</yellow>s. Please stand still..."
   warmup-tick: "<yellow>Teleporting in <white>{0}</white>s"
+  warmup-title: "<gradient:#38BDF8:#818CF8><bold>Teleporting</bold></gradient>"
+  warmup-subtitle: "<gray>Stand still for <yellow>{0}</yellow>s"
   warmup-cancelled-move: "<red>Teleport cancelled because you moved."
   warmup-cancelled-damage: "<red>Teleport cancelled because you took damage."
   warmup-cancelled-other: "<red>Teleport cancelled."

@@ -152,8 +152,10 @@ class TeleportModulesTest {
         for (String cmd : expectedCommands) {
             assertTrue(plugin.ylib().getCommandManager().isRegistered(cmd), "Command should be registered: " + cmd);
         }
+        assertFalse(plugin.ylib().getCommandManager().isRegistered("tpignore"), "Should not register /tpignore alias");
         assertNotNull(plugin.placeholders().resolve(null, "home_count"));
         assertNotNull(plugin.placeholders().resolve(null, "home_max"));
+        assertNotNull(plugin.placeholders().resolve(null, "tptoggle"));
 
         // 全部停用并验证命令与 PAPI 占位符零残留
         for (String id : ids) {
@@ -164,6 +166,7 @@ class TeleportModulesTest {
         }
         assertNull(plugin.placeholders().resolve(null, "home_count"));
         assertNull(plugin.placeholders().resolve(null, "home_max"));
+        assertNull(plugin.placeholders().resolve(null, "tptoggle"));
     }
 
     // =========================================================================
@@ -435,27 +438,60 @@ class TeleportModulesTest {
         receiver.teleport(new Location(world, 40.5, 70.0, 40.5));
 
         assertTrue(sender.performCommand("tpa Receiver"));
-        // 验证目标收到的提示包含可点击的 /tpaccept 与 /tpdeny 按钮
+        // 验证目标收到的提示包含可点击的 /tpaccept 与 /tpdeny 按钮，且播放了 tpa-request 音效
         Component receivedMsg = receiver.nextComponentMessage();
         assertNotNull(receivedMsg);
         assertTrue(containsClickCommand(receivedMsg, "/tpaccept Requester"), "TPA prompt must contain clickable /tpaccept button");
         assertTrue(containsClickCommand(receivedMsg, "/tpdeny Requester"), "TPA prompt must contain clickable /tpdeny button");
+        assertEquals(1L, countHeardSound(receiver, "entity.experience_orb.pickup"),
+                "Local TPA request should play tpa-request sound");
 
         assertTrue(receiver.performCommand("tpaccept"));
         assertEquals(40.5, sender.getLocation().getX(), 1e-6);
         assertEquals(70.0, sender.getLocation().getY(), 1e-6);
+        assertEquals(1L, countHeardSound(sender, "entity.enderman.teleport"),
+                "Accepted TPA teleport should play complete sound");
 
-        // 3. /tptoggle 持久化与拦截 + 跨服同步
+        // 3. /tptoggle 持久化与拦截 + %yess_tptoggle% 占位符切换 + 跨服同步
+        assertEquals("false", plugin.placeholders().resolve(null, "tptoggle"));
+        assertEquals("false", plugin.placeholders().resolve(receiver, "tptoggle"));
         assertTrue(receiver.performCommand("tptoggle"));
         assertTrue(tpaMod.isBlockingRequests(receiver.getUniqueId()));
+        assertEquals("true", plugin.placeholders().resolve(receiver, "tptoggle"));
         assertTrue(plugin.storage().getPlayerFlagAsync(receiver.getUniqueId(), ModuleIds.TPA, "blocked", false).join());
         assertTrue(sender.performCommand("tpa Receiver"));
         assertTrue(tpaMod.requestManager().getPendingForTarget(receiver.getUniqueId(), System.currentTimeMillis()).isEmpty());
         // 关闭免打扰
         assertTrue(receiver.performCommand("tptoggle"));
         assertFalse(tpaMod.isBlockingRequests(receiver.getUniqueId()));
+        assertEquals("false", plugin.placeholders().resolve(receiver, "tptoggle"));
 
-        // 4. 跨服收到远端 TPA 请求并在本服接受 -> 向远端发 accept_execute
+        // 模拟远端服务器同步 toggle_sync -> %yess_tptoggle% 实时跟随更新
+        CrossServerMessage remoteBlock = CrossServerMessage.builder("survival-2", ModuleIds.TPA, TpaModule.ACTION_TOGGLE_SYNC)
+                .put("playerUuid", receiver.getUniqueId())
+                .put("blocked", true)
+                .build();
+        fakeBus.deliverFromRemote(CrossServerService.busChannelForModule(ModuleIds.TPA), "survival-2", remoteBlock.toJson());
+        assertEquals("true", plugin.placeholders().resolve(receiver, "tptoggle"));
+
+        // 自定义 modules/tpa.yml 的 papi.blocked / papi.allowed 返回值
+        tpaMod.moduleConfig().set("papi.blocked", "yes");
+        tpaMod.moduleConfig().set("papi.allowed", "no");
+        assertEquals("yes", plugin.placeholders().resolve(receiver, "tptoggle"));
+
+        CrossServerMessage remoteAllow = CrossServerMessage.builder("survival-2", ModuleIds.TPA, TpaModule.ACTION_TOGGLE_SYNC)
+                .put("playerUuid", receiver.getUniqueId())
+                .put("blocked", false)
+                .build();
+        fakeBus.deliverFromRemote(CrossServerService.busChannelForModule(ModuleIds.TPA), "survival-2", remoteAllow.toJson());
+        assertEquals("no", plugin.placeholders().resolve(receiver, "tptoggle"));
+
+        // 恢复默认 papi 返回值
+        tpaMod.moduleConfig().set("papi.blocked", "true");
+        tpaMod.moduleConfig().set("papi.allowed", "false");
+
+        // 4. 跨服收到远端 TPA 请求并在本服接受 -> 播放 tpa-request 音效并向远端发 accept_execute
+        long beforeRemoteSounds = countHeardSound(receiver, "entity.experience_orb.pickup");
         UUID remoteReqUuid = UUID.randomUUID();
         CrossServerMessage remoteJoin = CrossServerMessage.builder("survival-2", CrossServerService.CORE_MODULE, "player_join")
                 .put("uuid", remoteReqUuid)
@@ -480,11 +516,48 @@ class TeleportModulesTest {
         fakeBus.deliverFromRemote(CrossServerService.busChannelForModule(ModuleIds.TPA), "survival-2", remoteTpa.toJson());
 
         assertEquals(1, tpaMod.requestManager().getPendingForTarget(receiver.getUniqueId(), now + 1000L).size());
+        long afterRemoteSounds = countHeardSound(receiver, "entity.experience_orb.pickup");
+        assertEquals(beforeRemoteSounds + 1, afterRemoteSounds, "Cross-server TPA request must play tpa-request sound");
+
+        // 验证 modules/tpa.yml 独立音效覆盖（sound.override: true）与静音覆盖（sound.enabled: false）
+        tpaMod.moduleConfig().set("sound.override", true);
+        tpaMod.moduleConfig().set("sound.enabled", true);
+        tpaMod.moduleConfig().set("sound.sound", "block.note_block.pling");
+        assertTrue(sender.performCommand("tpahere Receiver"));
+        assertEquals(1L, countHeardSound(receiver, "block.note_block.pling"),
+                "Overridden TPA request sound should play block.note_block.pling");
+
+        assertTrue(receiver.performCommand("tpdeny Requester"));
+        tpaMod.moduleConfig().set("sound.enabled", false);
+        int soundCountBeforeMute = receiver.getHeardSounds().size();
+        assertTrue(sender.performCommand("tpa Receiver"));
+        assertEquals(soundCountBeforeMute, receiver.getHeardSounds().size(),
+                "Overridden sound.enabled=false should mute TPA request sound");
+        assertTrue(receiver.performCommand("tpdeny Requester"));
+
+        // 恢复默认跟随核心配置，并验证核心 teleport.sounds.enabled=false 同步静音 TPA 请求音
+        tpaMod.moduleConfig().set("sound.override", false);
+        plugin.getConfig().set("teleport.sounds.enabled", false);
+        plugin.saveConfig();
+        plugin.reloadCore();
+        int soundCountBeforeCoreMute = receiver.getHeardSounds().size();
+        assertTrue(sender.performCommand("tpa Receiver"));
+        assertEquals(soundCountBeforeCoreMute, receiver.getHeardSounds().size(),
+                "Core teleport.sounds.enabled=false should mute default TPA request sound");
+        assertTrue(receiver.performCommand("tpdeny Requester"));
+        plugin.getConfig().set("teleport.sounds.enabled", true);
+        plugin.saveConfig();
+        plugin.reloadCore();
+
         fakeBus.published.clear();
         assertTrue(receiver.performCommand("tpaccept RemoteAlice"));
         assertTrue(fakeBus.published.stream().anyMatch(m -> m.channel.equals(CrossServerService.busChannelForModule(ModuleIds.TPA))
                 && m.payload.contains(TpaModule.ACTION_ACCEPT_EXECUTE)
                 && m.payload.contains(remoteReqUuid.toString())));
+
+        // 停用 tpa 模块后 %yess_tptoggle% 应自动注销
+        assertTrue(plugin.disableModuleAndSave(ModuleIds.TPA));
+        assertNull(plugin.placeholders().resolve(receiver, "tptoggle"));
     }
 
     // =========================================================================
@@ -606,6 +679,15 @@ class TeleportModulesTest {
         w.getBlockAt(x, y - 1, z).setType(Material.STONE);
         w.getBlockAt(x, y, z).setType(Material.AIR);
         w.getBlockAt(x, y + 1, z).setType(Material.AIR);
+    }
+
+    private static long countHeardSound(PlayerMock player, String soundKey) {
+        String bare = soundKey.startsWith("minecraft:") ? soundKey.substring("minecraft:".length()) : soundKey;
+        String namespaced = "minecraft:" + bare;
+        return player.getHeardSounds().stream()
+                .map(s -> s.getSound())
+                .filter(name -> bare.equalsIgnoreCase(name) || namespaced.equalsIgnoreCase(name))
+                .count();
     }
 
     private static boolean containsClickCommand(Component component, String expectedCommand) {

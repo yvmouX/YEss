@@ -26,12 +26,14 @@ YEss v2.0.0 共提供 **18 个独立可选模块**，按 4 大功能域分组注
 
 ### 第一组：传送与位置组（`TeleportModuleGroup`）
 
+> 传送组 5 个模块共享核心 `config.yml` 中 `teleport.warmup-display`（支持 `ACTION_BAR` / `TITLE` / `SUBTITLE` / `CHAT` / `NONE` 五种每秒倒计时视觉模式）与 `teleport.sounds.*`（`warmup-tick` / `complete` / `cancelled` / `tpa-request` 全套音效）。
+
 | 模块 ID | 中文名 | 子开关 | 核心命令 | 独立数据表 / KV | 跨服同步能力 | PlaceholderAPI 变量 | 文档 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `spawn` | 主城与重生点 | — | `/setspawn` `/spawn` | `{prefix}spawns`<br>`player_kv(spawn)` | 全局跨服主城、缓存同步、跨服拉回主城 | 无（可用核心变量） | [spawn.md](spawn.md) |
 | `home` | 玩家之家 | — | `/sethome` `/home` `/delhome` `/homes` | `{prefix}homes` | 跨服直传回家、缓存跨服失效同步 | `%yess_home_count%`<br>`%yess_home_max%` | [home.md](home.md) |
 | `warp` | 公共地标 | — | `/setwarp` `/warp` `/delwarp` `/warps` | `{prefix}warps` | 跨服直传地标、增删同步、跨服拉送他人 | 无（可用核心变量） | [warp.md](warp.md) |
-| `tpa` | 传送请求 | — | `/tpa` `/tpahere` `/tpaccept` `/tpdeny` `/tptoggle` | `player_kv(tpa)` | 全网跨服发起/点击接受/拒绝、跨服免打扰同步 | 无（可用核心变量） | [tpa.md](tpa.md) |
+| `tpa` | 传送请求 | — | `/tpa` `/tpahere` `/tpaccept` `/tpdeny` `/tptoggle` | `player_kv(tpa)` | 全网跨服发起/点击接受/拒绝、跨服免打扰同步 | `%yess_tptoggle%` | [tpa.md](tpa.md) |
 | `teleport` | 通用传送工具 | 6 项 `features.*` | `/tp` `/tphere` `/tppos` `/top` `/back` `/rtp` | `{prefix}back_locations` | 跨服 `/tp` `/tphere`、跨服 `/back` 同步 | 无（可用核心变量） | [teleport.md](teleport.md) |
 
 ### 第二组：实用工具组（`UtilityModuleGroup`）
@@ -100,7 +102,7 @@ YEss 的「默认全关闭 + 模块级隔离 + 复合模块子开关」专为已
 
 ---
 
-## 4. 全量 PlaceholderAPI 变量速查
+## 4. 全量 PlaceholderAPI 变量速查（共 26 个：8 核心 + 18 模块）
 
 | 占位符 | 注册来源 | 生效条件 | 返回值示例 |
 | :--- | :--- | :--- | :--- |
@@ -114,6 +116,7 @@ YEss 的「默认全关闭 + 模块级隔离 + 复合模块子开关」专为已
 | `%yess_player_server%` | 核心基座 | 始终生效 | `survival-1` |
 | `%yess_home_count%` | `home` | `home` 启用 | `2` |
 | `%yess_home_max%` | `home` | `home` 启用 | `5` 或 `∞` |
+| `%yess_tptoggle%` | `tpa` | `tpa` 启用 | `true`（屏蔽）/ `false`（允许），可在 `tpa.yml` 自定义 |
 | `%yess_glow_status%` | `player-utility` | `player-utility` 且 `features.glow=true` | `on` / `off` |
 | `%yess_nv_status%` | `player-utility` | `player-utility` 且 `features.night-vision=true` | `on` / `off` |
 | `%yess_fly_status%` | `player-utility` | `player-utility` 且 `features.fly=true` | `on` / `off` |
