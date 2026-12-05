@@ -3,6 +3,8 @@ package cn.yvmou.yess.module.playerutility;
 import cn.yvmou.ylib.command.args.Argument;
 import cn.yvmou.ylib.command.context.CommandContext;
 import cn.yvmou.ylib.command.tree.CommandNode;
+import cn.yvmou.ylib.event.RespawnContext;
+import cn.yvmou.ylib.event.RespawnSubscription;
 import cn.yvmou.ylib.module.ModuleContext;
 import cn.yvmou.ylib.scheduler.UniversalTask;
 import cn.yvmou.yess.YEssPlugin;
@@ -29,7 +31,6 @@ import org.bukkit.event.entity.FoodLevelChangeEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
-import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.Damageable;
@@ -113,6 +114,7 @@ public final class PlayerUtilityModule extends EssModule {
 
     private final List<String> activeCommands = new ArrayList<>();
     private final List<Listener> activeListeners = new ArrayList<>();
+    private final List<RespawnSubscription> activeRespawnSubscriptions = new ArrayList<>();
 
     public PlayerUtilityModule(@NotNull YEssPlugin plugin) {
         super(plugin, ModuleIds.PLAYER_UTILITY, "玩家便利工具", "发光、夜视、戴帽、治疗、喂食、飞行、无敌、速度、修复、清背包、自杀、个人时间天气、延迟与附近玩家");
@@ -146,6 +148,10 @@ public final class PlayerUtilityModule extends EssModule {
         cooldowns.clearAll();
         activeCommands.clear();
         activeListeners.clear();
+        for (RespawnSubscription sub : activeRespawnSubscriptions) {
+            sub.close();
+        }
+        activeRespawnSubscriptions.clear();
     }
 
     // ==================== 公开状态查询（供单测与 PAPI 使用） ====================
@@ -178,6 +184,9 @@ public final class PlayerUtilityModule extends EssModule {
 
         if (glowOn || nvOn || flyOn || godOn) {
             registerSubListener(context, new PersistentStateListener());
+            if (glowOn || nvOn || flyOn) {
+                activeRespawnSubscriptions.add(onPostRespawn(EventPriority.MONITOR, this::handlePlayerPostRespawn));
+            }
         }
 
         if (glowOn) {
@@ -266,6 +275,10 @@ public final class PlayerUtilityModule extends EssModule {
             context.unregisterListener(listener);
         }
         activeListeners.clear();
+        for (RespawnSubscription sub : activeRespawnSubscriptions) {
+            sub.close();
+        }
+        activeRespawnSubscriptions.clear();
         placeholders().unregisterByOwner(getId());
     }
 
@@ -1212,6 +1225,29 @@ public final class PlayerUtilityModule extends EssModule {
         return out;
     }
 
+    private void handlePlayerPostRespawn(@NotNull RespawnContext ctx) {
+        if (!isEnabled()) {
+            return;
+        }
+        Player player = ctx.getPlayer();
+        if (!player.isOnline()) {
+            return;
+        }
+        UUID uuid = player.getUniqueId();
+        FileConfiguration cfg = moduleConfig();
+        if (cfg.getBoolean("features.night-vision", true)
+                && cfg.getBoolean("night-vision.restore-on-respawn", true)
+                && nvStates.contains(uuid)) {
+            applyNightVisionEffect(player, true);
+        }
+        if (cfg.getBoolean("features.glow", true) && glowStates.contains(uuid)) {
+            player.setGlowing(true);
+        }
+        if (cfg.getBoolean("features.fly", true) && flyStates.contains(uuid)) {
+            player.setAllowFlight(true);
+        }
+    }
+
     // ==================== 内部监听器 ====================
 
     private final class PersistentStateListener implements Listener {
@@ -1229,32 +1265,6 @@ public final class PlayerUtilityModule extends EssModule {
             flyStates.remove(uuid);
             godStates.remove(uuid);
             cooldowns.clearPlayer(uuid);
-        }
-
-        @EventHandler(priority = EventPriority.MONITOR)
-        public void onRespawn(PlayerRespawnEvent event) {
-            Player player = event.getPlayer();
-            UUID uuid = player.getUniqueId();
-            ModuleContext ctx = getContext();
-            if (ctx == null) {
-                return;
-            }
-            if (moduleConfig().getBoolean("features.night-vision", true)
-                    && moduleConfig().getBoolean("night-vision.restore-on-respawn", true)
-                    && nvStates.contains(uuid)) {
-                ctx.runLater(player, () -> {
-                    if (player.isOnline() && nvStates.contains(uuid)) {
-                        applyNightVisionEffect(player, true);
-                    }
-                }, 1L);
-            }
-            if (moduleConfig().getBoolean("features.glow", true) && glowStates.contains(uuid)) {
-                ctx.runLater(player, () -> {
-                    if (player.isOnline() && glowStates.contains(uuid)) {
-                        player.setGlowing(true);
-                    }
-                }, 1L);
-            }
         }
 
         @EventHandler(priority = EventPriority.MONITOR)

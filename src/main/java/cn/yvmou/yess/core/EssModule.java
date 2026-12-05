@@ -2,6 +2,9 @@ package cn.yvmou.yess.core;
 
 import cn.yvmou.ylib.database.Database;
 import cn.yvmou.ylib.database.SchemaMigration;
+import cn.yvmou.ylib.event.RespawnContext;
+import cn.yvmou.ylib.event.RespawnService;
+import cn.yvmou.ylib.event.RespawnSubscription;
 import cn.yvmou.ylib.message.MessageService;
 import cn.yvmou.ylib.messaging.BusSubscription;
 import cn.yvmou.ylib.module.ModuleContext;
@@ -21,6 +24,7 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventPriority;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -52,6 +56,7 @@ import java.util.logging.Level;
  *     <li><b>按需建表钩子</b>：覆写 {@link #initSchema(Database)}，仅在模块首次启用时自动执行一次，未启用模块绝不污染数据库。</li>
  *     <li><b>PAPI 占位符自动托管</b>：通过 {@link #registerPlaceholder} 注册的变量在模块停用时自动注销。</li>
  *     <li><b>跨服频道自动托管</b>：通过 {@link #subscribeCrossServer} 注册的跨服监听在模块停用时自动退订。</li>
+ *     <li><b>跨平台重生事件托管</b>：通过 {@link #onRespawn} / {@link #onPostRespawn} 统一适配 Paper / Folia / Canvas，停用时自动注销。</li>
  *     <li><b>传送钩子与键值状态</b>：内置 {@code player_kv} 读写便捷方法与传送前后钩子自动回收。</li>
  * </ol>
  * </p>
@@ -438,6 +443,41 @@ public abstract class EssModule extends PluginModule {
     protected final AutoCloseable registerPostTeleportHook(@NotNull CrossServerTeleportService.PostTeleportHook hook) {
         ModuleContext ctx = requireContext();
         return ctx.trackCloseable(teleportService().registerPostTeleportHook(hook));
+    }
+
+    // =========================================================================
+    // 跨平台重生事件托管（Paper / Folia / Canvas 统一桥接，模块停用自动注销）
+    // =========================================================================
+
+    @NotNull
+    protected final RespawnService respawnService() {
+        return plugin.ylib().getRespawnService();
+    }
+
+    @NotNull
+    protected final RespawnSubscription onRespawn(@NotNull Consumer<RespawnContext> handler) {
+        return requireContext().onRespawn(handler);
+    }
+
+    @NotNull
+    protected final RespawnSubscription onRespawn(
+            @NotNull EventPriority priority,
+            @NotNull Consumer<RespawnContext> handler
+    ) {
+        return requireContext().onRespawn(priority, handler);
+    }
+
+    @NotNull
+    protected final RespawnSubscription onPostRespawn(@NotNull Consumer<RespawnContext> handler) {
+        return requireContext().onPostRespawn(handler);
+    }
+
+    @NotNull
+    protected final RespawnSubscription onPostRespawn(
+            @NotNull EventPriority priority,
+            @NotNull Consumer<RespawnContext> handler
+    ) {
+        return requireContext().onPostRespawn(priority, handler);
     }
 
     // =========================================================================

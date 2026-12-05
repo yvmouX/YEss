@@ -25,6 +25,7 @@ import cn.yvmou.yess.module.workbench.TrashHolder;
 import cn.yvmou.yess.module.workbench.WorkbenchModule;
 import cn.yvmou.yess.sync.CrossServerMessage;
 import cn.yvmou.yess.sync.CrossServerService;
+import com.destroystokyo.paper.event.player.PlayerPostRespawnEvent;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -47,6 +48,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.BlockStateMeta;
 import org.bukkit.inventory.meta.Damageable;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.potion.PotionEffectType;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -330,6 +332,69 @@ class UtilityModulesTest {
         server.addPlayer(bob);
         assertTrue(bob.isGlowing(), "Persisted glow state should be restored on login");
         assertEquals("on", plugin.placeholders().resolve(bob, "glow_status"));
+    }
+
+    @Test
+    void playerUtilityPostRespawnRestoresNightVisionGlowAndFlyWithZeroLeak() {
+        World world = server.addSimpleWorld("world");
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.PLAYER_UTILITY));
+        PlayerUtilityModule mod = (PlayerUtilityModule) plugin.moduleManager().getModule(ModuleIds.PLAYER_UTILITY).orElseThrow();
+
+        PlayerMock hero = server.addPlayer("RespawnHero");
+        hero.setOp(true);
+        assertTrue(hero.performCommand("nv"));
+        assertTrue(hero.performCommand("glow"));
+        assertTrue(hero.performCommand("fly"));
+        assertTrue(hero.hasPotionEffect(PotionEffectType.NIGHT_VISION));
+        assertTrue(hero.isGlowing());
+        assertTrue(hero.getAllowFlight());
+
+        // 模拟死亡重置玩家药水效果、发光与飞行权限
+        hero.removePotionEffect(PotionEffectType.NIGHT_VISION);
+        hero.setGlowing(false);
+        hero.setAllowFlight(false);
+        assertFalse(hero.hasPotionEffect(PotionEffectType.NIGHT_VISION));
+        assertFalse(hero.isGlowing());
+        assertFalse(hero.getAllowFlight());
+
+        // 触发跨平台 onPostRespawn（MockBukkit + Paper API 下由 PlayerPostRespawnEvent 驱动）
+        Bukkit.getPluginManager().callEvent(new PlayerPostRespawnEvent(hero, new Location(world, 0.5, 64.0, 0.5), false));
+        assertTrue(hero.hasPotionEffect(PotionEffectType.NIGHT_VISION), "Night vision should be restored after respawn");
+        assertTrue(hero.isGlowing(), "Glow state should be restored after respawn");
+        assertTrue(hero.getAllowFlight(), "Fly permission should be restored after respawn");
+
+        // 关闭 night-vision.restore-on-respawn 后仅恢复 glow 与 fly，不重新赋予夜视
+        mod.moduleConfig().set("night-vision.restore-on-respawn", false);
+        hero.removePotionEffect(PotionEffectType.NIGHT_VISION);
+        hero.setGlowing(false);
+        hero.setAllowFlight(false);
+        Bukkit.getPluginManager().callEvent(new PlayerPostRespawnEvent(hero, new Location(world, 0.5, 64.0, 0.5), false));
+        assertFalse(hero.hasPotionEffect(PotionEffectType.NIGHT_VISION),
+                "Night vision must not be restored when night-vision.restore-on-respawn is false");
+        assertTrue(hero.isGlowing());
+        assertTrue(hero.getAllowFlight());
+
+        // 热重载后订阅无重复泄漏且依然正常恢复
+        mod.moduleConfig().set("night-vision.restore-on-respawn", true);
+        mod.saveModuleConfig();
+        assertTrue(plugin.reloadSingleModule(ModuleIds.PLAYER_UTILITY));
+        hero.removePotionEffect(PotionEffectType.NIGHT_VISION);
+        hero.setGlowing(false);
+        hero.setAllowFlight(false);
+        Bukkit.getPluginManager().callEvent(new PlayerPostRespawnEvent(hero, new Location(world, 0.5, 64.0, 0.5), false));
+        assertTrue(hero.hasPotionEffect(PotionEffectType.NIGHT_VISION));
+        assertTrue(hero.isGlowing());
+        assertTrue(hero.getAllowFlight());
+
+        // 停用模块后自动注销跨平台重生订阅（零残留）
+        assertTrue(plugin.disableModuleAndSave(ModuleIds.PLAYER_UTILITY));
+        hero.removePotionEffect(PotionEffectType.NIGHT_VISION);
+        hero.setGlowing(false);
+        hero.setAllowFlight(false);
+        Bukkit.getPluginManager().callEvent(new PlayerPostRespawnEvent(hero, new Location(world, 0.5, 64.0, 0.5), false));
+        assertFalse(hero.hasPotionEffect(PotionEffectType.NIGHT_VISION));
+        assertFalse(hero.isGlowing());
+        assertFalse(hero.getAllowFlight());
     }
 
     // ==================== 4. PlayerInfo 模块测试 ====================

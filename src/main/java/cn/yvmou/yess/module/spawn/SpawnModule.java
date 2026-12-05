@@ -4,6 +4,7 @@ import cn.yvmou.ylib.command.args.Argument;
 import cn.yvmou.ylib.command.context.CommandContext;
 import cn.yvmou.ylib.command.tree.CommandNode;
 import cn.yvmou.ylib.database.Database;
+import cn.yvmou.ylib.event.RespawnContext;
 import cn.yvmou.ylib.module.ModuleContext;
 import cn.yvmou.yess.YEssPlugin;
 import cn.yvmou.yess.core.EssModule;
@@ -21,7 +22,6 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.event.player.PlayerRespawnEvent;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 
 /**
@@ -46,11 +47,14 @@ public final class SpawnModule extends EssModule implements Listener {
     public static final String ACTION_SYNC_SPAWN = "sync_spawn";
     public static final String ACTION_FORCE_SPAWN = "force_spawn";
 
-    private static final String KV_FIRST_JOIN_DONE = "first_join_done";
+    public static final String KV_FIRST_JOIN_DONE = "first_join_done";
+
+    private static final long RESPAWN_SKIP_TTL_NANOS = TimeUnit.SECONDS.toNanos(10L);
 
     private SpawnRepository repository;
     private final Map<String, SpawnRecord> spawnCache = new ConcurrentHashMap<>();
     private final Map<UUID, Long> cooldownExpiresAt = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> skippedCrossServerRespawn = new ConcurrentHashMap<>();
 
     public SpawnModule(@NotNull YEssPlugin plugin) {
         super(plugin, ModuleIds.SPAWN, "主城与重生点", "全局跨服主城或本服独立出生点（/setspawn、/spawn、首登/重生回城）");
@@ -66,10 +70,13 @@ public final class SpawnModule extends EssModule implements Listener {
         this.repository = new SpawnRepository(storage());
         this.spawnCache.clear();
         this.cooldownExpiresAt.clear();
+        this.skippedCrossServerRespawn.clear();
 
         refreshCacheAsync();
 
         context.registerListener(this);
+        onRespawn(EventPriority.HIGH, this::handlePlayerRespawn);
+        onPostRespawn(EventPriority.NORMAL, this::handlePlayerPostRespawn);
         context.registerCommand(buildSetSpawnCommand());
         context.registerCommand(buildSpawnCommand());
 
@@ -86,6 +93,7 @@ public final class SpawnModule extends EssModule implements Listener {
     protected void onModuleDisable() {
         spawnCache.clear();
         cooldownExpiresAt.clear();
+        skippedCrossServerRespawn.clear();
     }
 
     // ==================== 公开查询辅助（供测试与内部调用） ====================
@@ -270,6 +278,7 @@ public final class SpawnModule extends EssModule implements Listener {
             return;
         }
 
+        boolean bypassJoin = hasPermission(player, PERM_BYPASS_JOIN);
         boolean localFirstJoin = !player.hasPlayedBefore();
         if (firstJoinEnabled && localFirstJoin) {
             getPlayerFlag(uuid, KV_FIRST_JOIN_DONE, false).whenComplete((done, err) -> {
@@ -278,29 +287,31 @@ public final class SpawnModule extends EssModule implements Listener {
                     return;
                 }
                 if (!Boolean.TRUE.equals(done)) {
-                    setPlayerFlag(uuid, KV_FIRST_JOIN_DONE, true);
-                    scheduleSpawnTeleport(player, delayTicks, "spawn:first-join");
-                } else if (everyJoinEnabled && !hasPermission(player, PERM_BYPASS_JOIN)) {
-                    scheduleSpawnTeleport(player, delayTicks, "spawn:join");
+                    scheduleSpawnTeleport(player, delayTicks, "spawn:first-join", true);
+                } else if (everyJoinEnabled && !bypassJoin) {
+                    scheduleSpawnTeleport(player, delayTicks, "spawn:join", false);
                 }
             });
             return;
         }
 
-        if (everyJoinEnabled && !hasPermission(player, PERM_BYPASS_JOIN)) {
-            scheduleSpawnTeleport(player, delayTicks, "spawn:join");
+        if (everyJoinEnabled && !bypassJoin) {
+            scheduleSpawnTeleport(player, delayTicks, "spawn:join", false);
         }
     }
 
-    @EventHandler(priority = EventPriority.HIGH)
-    public void onPlayerRespawn(PlayerRespawnEvent event) {
-        if (!moduleConfig().getBoolean("respawn.enabled", true)) {
+    private void handlePlayerRespawn(@NotNull RespawnContext ctx) {
+        if (!isEnabled() || !moduleConfig().getBoolean("respawn.enabled", true)) {
             return;
         }
+        Player player = ctx.getPlayer();
+        UUID uuid = player.getUniqueId();
         if (moduleConfig().getBoolean("respawn.respect-bed-spawn", true)
-                && (event.isBedSpawn() || event.isAnchorSpawn())) {
+                && (ctx.isBedSpawn() || ctx.isAnchorSpawn())) {
+            skippedCrossServerRespawn.put(uuid, System.nanoTime());
             return;
         }
+        skippedCrossServerRespawn.remove(uuid);
         Optional<SpawnRecord> opt = getCachedActiveSpawn();
         if (opt.isEmpty()) {
             return;
@@ -309,13 +320,48 @@ public final class SpawnModule extends EssModule implements Listener {
         if (dest.isSameServer(serverId())) {
             Location bukkitLoc = dest.toBukkitLocation();
             if (bukkitLoc != null) {
-                event.setRespawnLocation(bukkitLoc);
+                ctx.setRespawnLocation(bukkitLoc);
+            } else {
+                plugin().getLogger().warning(
+                        "[spawn] 死亡重生回主城失败：玩家 " + player.getName() + " (" + uuid
+                                + ") 的主城世界 '" + dest.world() + "' 尚未加载");
             }
-        } else if (crossServer().isEnabled()) {
-            Player player = event.getPlayer();
-            requireContext().runLater(player, () -> {
-                if (player.isOnline()) {
-                    teleportService().teleport(player, dest, TeleportOptions.instant("spawn:respawn"));
+        }
+    }
+
+    private void handlePlayerPostRespawn(@NotNull RespawnContext ctx) {
+        Player player = ctx.getPlayer();
+        UUID uuid = player.getUniqueId();
+        Long skippedAt = skippedCrossServerRespawn.remove(uuid);
+        if (!isEnabled() || !moduleConfig().getBoolean("respawn.enabled", true)) {
+            return;
+        }
+        if (moduleConfig().getBoolean("respawn.respect-bed-spawn", true)) {
+            if (ctx.isBedSpawn() || ctx.isAnchorSpawn()) {
+                return;
+            }
+            if (skippedAt != null && (System.nanoTime() - skippedAt) < RESPAWN_SKIP_TTL_NANOS) {
+                return;
+            }
+        }
+        Optional<SpawnRecord> opt = getCachedActiveSpawn();
+        if (opt.isEmpty()) {
+            return;
+        }
+        ServerLocation dest = opt.get().location();
+        if (!dest.isSameServer(serverId()) && crossServer().isEnabled()) {
+            ModuleContext mc = getContext();
+            if (mc == null) {
+                return;
+            }
+            mc.runLater(player, () -> {
+                if (isEnabled() && player.isOnline()) {
+                    teleportService().teleport(player, dest, TeleportOptions.builder()
+                            .warmupSeconds(0)
+                            .bypassWarmup(true)
+                            .safeLocation(isSafeLocationEnabled())
+                            .reason("spawn:respawn")
+                            .build());
                 }
             }, 2L);
         }
@@ -357,39 +403,113 @@ public final class SpawnModule extends EssModule implements Listener {
 
     // ==================== 内部工具方法 ====================
 
-    private void scheduleSpawnTeleport(@NotNull Player player, long delayTicks, @NotNull String reason) {
-        Optional<SpawnRecord> cached = getCachedActiveSpawn();
-        if (cached.isPresent()) {
-            ServerLocation dest = cached.get().location();
-            requireContext().runLater(player, () -> {
-                if (player.isOnline()) {
-                    teleportService().teleport(player, dest, TeleportOptions.builder()
-                            .warmupSeconds(0)
-                            .bypassWarmup(true)
-                            .silent(true)
-                            .reason(reason)
-                            .build());
-                }
-            }, delayTicks);
+    private void scheduleSpawnTeleport(
+            @NotNull Player player,
+            long delayTicks,
+            @NotNull String reason,
+            boolean markFirstJoinOnSuccess
+    ) {
+        ModuleContext ctx = getContext();
+        if (ctx == null || !isEnabled()) {
             return;
         }
-        repository.findByKeyAsync(activeSpawnKey()).whenComplete((opt, err) -> {
-            if (err != null || opt == null || opt.isEmpty()) {
+        String spawnKey = activeSpawnKey();
+        SpawnRecord cached = spawnCache.get(spawnKey);
+        if (cached != null) {
+            dispatchScheduledSpawnTeleport(ctx, player, spawnKey, cached.location(), delayTicks, reason, markFirstJoinOnSuccess);
+            return;
+        }
+        repository.findByKeyAsync(spawnKey).whenComplete((opt, err) -> {
+            if (!isEnabled()) {
+                return;
+            }
+            if (err != null) {
+                plugin().getLogger().log(Level.WARNING,
+                        "[spawn] 自动传送失败 (" + reason + ")：玩家 " + player.getName() + " (" + player.getUniqueId()
+                                + ") 查询主城键 '" + spawnKey + "' 发生异常", err);
+                return;
+            }
+            if (opt == null || opt.isEmpty()) {
+                plugin().getLogger().warning(
+                        "[spawn] 自动传送失败 (" + reason + ")：玩家 " + player.getName() + " (" + player.getUniqueId()
+                                + ") 触发回主城，但主城键 '" + spawnKey + "' 尚未设置（请先使用 /setspawn 设置主城）");
                 return;
             }
             SpawnRecord rec = opt.get();
             spawnCache.put(rec.spawnKey(), rec);
-            requireContext().runLater(player, () -> {
-                if (player.isOnline()) {
-                    teleportService().teleport(player, rec.location(), TeleportOptions.builder()
-                            .warmupSeconds(0)
-                            .bypassWarmup(true)
-                            .silent(true)
-                            .reason(reason)
-                            .build());
-                }
-            }, delayTicks);
+            ModuleContext currentCtx = getContext();
+            if (currentCtx == null || !isEnabled()) {
+                return;
+            }
+            dispatchScheduledSpawnTeleport(currentCtx, player, spawnKey, rec.location(), delayTicks, reason, markFirstJoinOnSuccess);
         });
+    }
+
+    private void dispatchScheduledSpawnTeleport(
+            @NotNull ModuleContext ctx,
+            @NotNull Player player,
+            @NotNull String spawnKey,
+            @NotNull ServerLocation dest,
+            long delayTicks,
+            @NotNull String reason,
+            boolean markFirstJoinOnSuccess
+    ) {
+        ctx.runLater(player, () -> {
+            if (!isEnabled() || !player.isOnline()) {
+                return;
+            }
+            teleportService().teleport(player, dest, TeleportOptions.builder()
+                    .warmupSeconds(0)
+                    .bypassWarmup(true)
+                    .safeLocation(isSafeLocationEnabled())
+                    .silent(true)
+                    .reason(reason)
+                    .build()).whenComplete((result, err) -> {
+                if (err != null) {
+                    plugin().getLogger().log(Level.WARNING,
+                            "[spawn] 自动传送异常 (" + reason + ")：玩家 " + player.getName() + " (" + player.getUniqueId()
+                                    + ")，主城键 '" + spawnKey + "'，目标 " + dest.server() + ":" + dest.formatCoords(), err);
+                    return;
+                }
+                if (result == CrossServerTeleportService.TeleportResult.SUCCESS
+                        || result == CrossServerTeleportService.TeleportResult.TRANSFERRED_CROSS_SERVER) {
+                    if (markFirstJoinOnSuccess) {
+                        setPlayerFlag(player.getUniqueId(), KV_FIRST_JOIN_DONE, true).whenComplete((ignored, flagErr) -> {
+                            if (flagErr != null) {
+                                plugin().getLogger().log(Level.WARNING,
+                                        "[spawn] 写入首次入服主城标记失败: " + player.getUniqueId(), flagErr);
+                            }
+                        });
+                    }
+                    return;
+                }
+                if (result != CrossServerTeleportService.TeleportResult.CANCELLED_QUIT) {
+                    plugin().getLogger().warning(
+                            "[spawn] 自动传送失败 (" + reason + ")：玩家 " + player.getName() + " (" + player.getUniqueId()
+                                    + ")，主城键 '" + spawnKey + "'，目标 " + dest.server() + ":" + dest.formatCoords()
+                                    + "，原因=" + describeTeleportFailure(result));
+                }
+            });
+        }, delayTicks);
+    }
+
+    private boolean isSafeLocationEnabled() {
+        return moduleConfig().getBoolean("teleport.safe-location", coreConfig().teleport().safeLocationCheck());
+    }
+
+    @NotNull
+    private static String describeTeleportFailure(@Nullable CrossServerTeleportService.TeleportResult result) {
+        if (result == null) {
+            return "UNKNOWN";
+        }
+        return switch (result) {
+            case WORLD_NOT_FOUND -> "WORLD_NOT_FOUND（目标世界未加载或不存在）";
+            case UNSAFE_LOCATION -> "UNSAFE_LOCATION（落点不安全，请检查主城方块或 modules/spawn.yml 的 teleport.safe-location）";
+            case CROSS_SERVER_UNAVAILABLE -> "CROSS_SERVER_UNAVAILABLE（主城位于其他子服，但 config.yml 未启用跨服）";
+            case ALREADY_WARMING_UP -> "ALREADY_WARMING_UP（玩家正在进行其他传送读条）";
+            case FAILED -> "FAILED（异步传送执行失败）";
+            default -> result.name();
+        };
     }
 
     private void resolveActiveSpawn(@NotNull CommandSender sender, @NotNull java.util.function.Consumer<@Nullable SpawnRecord> callback) {
@@ -420,7 +540,7 @@ public final class SpawnModule extends EssModule implements Listener {
         int warmup = moduleConfig().getInt("teleport.warmup-seconds", coreConfig().teleport().defaultWarmupSeconds());
         boolean cancelMove = moduleConfig().getBoolean("teleport.cancel-on-move", coreConfig().teleport().cancelOnMove());
         boolean cancelDamage = moduleConfig().getBoolean("teleport.cancel-on-damage", coreConfig().teleport().cancelOnDamage());
-        boolean safe = moduleConfig().getBoolean("teleport.safe-location", coreConfig().teleport().safeLocationCheck());
+        boolean safe = isSafeLocationEnabled();
         boolean bypassWarmup = hasPermission(player, PERM_BYPASS_WARMUP)
                 || hasPermission(player, CrossServerTeleportService.PERM_BYPASS_WARMUP);
         return TeleportOptions.builder()

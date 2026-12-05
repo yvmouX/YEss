@@ -12,7 +12,7 @@
 
 - **18 个高内聚独立模块**：划分为传送组、实用工具组、社交通信组、管理与扩展组 4 大功能域；复合模块（`teleport`、`workbench`、`player-utility`、`announcement`、`sign-ext`、`moderation`）额外支持子功能粒度开关 `features.*`。
 - **零泄漏运行时动态启停与热重载**：执行 `/yess module enable|disable|reload <id>` 可在不停服的情况下动态启停单个模块并原位写回 `config.yml`（保留中文注释）；停用时由 `ModuleContext` 自动卸载该模块的命令树、事件监听、调度任务、PAPI 占位符、跨服订阅与传送钩子。
-- **原生 Paper / Folia / Canvas 区域多线程安全**：全链路基于 YLib `UniversalScheduler` 调度（实体线程 / 坐标区域线程 / 全局线程 / 异步 IO 线程），异步数据库回调与跨服消息处理均严格切回对应实体或区域线程，杜绝跨区域并发异常。
+- **原生 Paper / Folia / Canvas 区域多线程安全与跨平台重生桥接**：全链路基于 YLib `UniversalScheduler` 调度（实体线程 / 坐标区域线程 / 全局线程 / 异步 IO 线程）与 `RespawnService` 三平台重生事件桥接（兼容 Paper、原版 Folia 兜底与 Canvas 异步重生事件），异步数据库回调与跨服消息处理均严格切回对应实体或区域线程，杜绝跨区域并发异常。
 - **SQLite / MySQL 双存储无缝切换**：单服开箱即用 SQLite（`plugins/YEss/yess.db`），多服群组无缝切换 MySQL（连接池 + 公平并发信号量 + 借出超时保护）；各模块通过 `SchemaMigration` 按需建表与版本迁移。
 - **4 种跨服通信传输模式**：内置 `none`（单服）、`redis`（纯 Java RESP2 Pub/Sub，零外部重型依赖，推荐）、`mysql_poll`（共享 MySQL 轮询事件表，无 Redis 降级方案）与 `plugin_message`（Velocity / BungeeCord `BungeeCord` Forward 转发通道），配合 `ProxyBridge` 实现全网在线追踪与跨服精确坐标落地。
 - **独立模块配置与自包含 MiniMessage 消息**：每个模块首次启用时自动释放独立配置文件 `plugins/YEss/modules/<模块ID>.yml`，专属提示置于其 `messages:` 节点下，支持 MiniMessage 富文本、`<click>`/`<hover>` 交互按钮与参数防标签注入保护。
@@ -52,7 +52,7 @@ YEss 基于自研基础框架 **[YLib](https://github.com/yvmouX/YLib)** 构建�
 | YLib 仓库 | `https://github.com/yvmouX/YLib` |
 | YLib 版本 | `1.0.0-beta10` |
 | YLib 分支 | `main` |
-| YLib Commit | `c57ddbd0d3bbaaed344f16c85a1bf143b6d084aa`（简写 `c57ddbd`） |
+| YLib Commit | `64d39f30f3d5e09223ce024c74ac037ef1cac15a`（简写 `64d39f3`） |
 | 附带补丁 | `none`（所有框架增强与修复均已直接合入本地 YLib `main` 分支） |
 | JAR 内溯源标记 | `META-INF/ylib-version.properties`、`META-INF/MANIFEST.MF`、`plugin.yml` |
 

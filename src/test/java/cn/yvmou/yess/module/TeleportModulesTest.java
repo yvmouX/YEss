@@ -7,6 +7,7 @@ import cn.yvmou.ylib.messaging.CrossServerMode;
 import cn.yvmou.ylib.scheduler.TestScheduler;
 import cn.yvmou.yess.YEssPlugin;
 import cn.yvmou.yess.core.ModuleIds;
+import cn.yvmou.yess.core.PendingTeleport;
 import cn.yvmou.yess.core.ServerLocation;
 import cn.yvmou.yess.module.home.HomeModule;
 import cn.yvmou.yess.module.home.HomeRecord;
@@ -27,6 +28,7 @@ import cn.yvmou.yess.module.warp.WarpRepository;
 import cn.yvmou.yess.sync.CrossServerMessage;
 import cn.yvmou.yess.sync.CrossServerService;
 import cn.yvmou.yess.sync.TeleportOptions;
+import com.destroystokyo.paper.event.player.PlayerPostRespawnEvent;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 import org.bukkit.Bukkit;
@@ -57,6 +59,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -210,21 +215,27 @@ class TeleportModulesTest {
         assertEquals(30.5, guest.getLocation().getX(), 1e-6);
         assertEquals(70.0, guest.getLocation().getY(), 1e-6);
 
-        // 4. 死亡重生自动返回主城（非床重生）
+        // 4. 死亡重生自动返回主城（非床/非重生锚重生 -> Paper/Canvas 路径原地修改重生点）
         PlayerRespawnEvent respawnEvent = new PlayerRespawnEvent(
                 guest, new Location(world, 0.5, 64.0, 0.5), false, false, PlayerRespawnEvent.RespawnReason.DEATH);
         Bukkit.getPluginManager().callEvent(respawnEvent);
         assertEquals(30.5, respawnEvent.getRespawnLocation().getX(), 1e-6);
         assertEquals(70.0, respawnEvent.getRespawnLocation().getY(), 1e-6);
 
-        // 尊重床重生点
+        // 尊重床重生点与重生锚重生点
         Location bedLoc = new Location(world, 12.5, 64.0, 12.5);
         PlayerRespawnEvent bedRespawn = new PlayerRespawnEvent(
                 guest, bedLoc, true, false, PlayerRespawnEvent.RespawnReason.DEATH);
         Bukkit.getPluginManager().callEvent(bedRespawn);
         assertEquals(12.5, bedRespawn.getRespawnLocation().getX(), 1e-6);
 
-        // 5. 跨服 sync_spawn 广播更新缓存
+        Location anchorLoc = new Location(world, 18.5, 64.0, 18.5);
+        PlayerRespawnEvent anchorRespawn = new PlayerRespawnEvent(
+                guest, anchorLoc, false, true, PlayerRespawnEvent.RespawnReason.DEATH);
+        Bukkit.getPluginManager().callEvent(anchorRespawn);
+        assertEquals(18.5, anchorRespawn.getRespawnLocation().getX(), 1e-6);
+
+        // 5. 跨服 sync_spawn 广播更新缓存，且跨服主城重生通过 onPostRespawn 延迟写入跨服传送票据
         ServerLocation remoteHub = new ServerLocation("lobby", "hub_world", 100.5, 80.0, 100.5, 0f, 0f);
         CrossServerMessage syncMsg = CrossServerMessage.builder("lobby", ModuleIds.SPAWN, SpawnModule.ACTION_SYNC_SPAWN)
                 .put("spawnKey", "default")
@@ -234,12 +245,139 @@ class TeleportModulesTest {
         fakeBus.deliverFromRemote(CrossServerService.busChannelForModule(ModuleIds.SPAWN), "lobby", syncMsg.toJson());
         assertEquals("lobby", spawnMod.getCachedActiveSpawn().orElseThrow().location().server());
 
+        // 床重生时跨服主城同样保持尊重（不触发跨服传送票据）
+        Bukkit.getPluginManager().callEvent(new PlayerRespawnEvent(
+                guest, bedLoc, true, false, PlayerRespawnEvent.RespawnReason.DEATH));
+        Bukkit.getPluginManager().callEvent(new PlayerPostRespawnEvent(guest, bedLoc, true));
+        scheduler.tick(5L);
+        assertTrue(plugin.storage().claimPendingTeleport(guest.getUniqueId(), "lobby", System.currentTimeMillis()).isEmpty());
+
+        // 重生锚重生时（即使 Paper PlayerPostRespawnEvent 仅提供 isBedSpawn）跨服主城同样保持尊重
+        Bukkit.getPluginManager().callEvent(new PlayerRespawnEvent(
+                guest, anchorLoc, false, true, PlayerRespawnEvent.RespawnReason.DEATH));
+        Bukkit.getPluginManager().callEvent(new PlayerPostRespawnEvent(guest, anchorLoc, false));
+        scheduler.tick(5L);
+        assertTrue(plugin.storage().claimPendingTeleport(guest.getUniqueId(), "lobby", System.currentTimeMillis()).isEmpty(),
+                "Anchor respawn must still be respected when cross-server post-respawn fires");
+
+        // 非床重生时通过 onPostRespawn 延迟 2 tick 触发跨服回主城票据
+        Bukkit.getPluginManager().callEvent(new PlayerRespawnEvent(
+                guest, new Location(world, 0.5, 64.0, 0.5), false, false, PlayerRespawnEvent.RespawnReason.DEATH));
+        Bukkit.getPluginManager().callEvent(new PlayerPostRespawnEvent(guest, new Location(world, 0.5, 64.0, 0.5), false));
+        scheduler.tick(5L);
+        Optional<PendingTeleport> crossTicket = plugin.storage()
+                .claimPendingTeleport(guest.getUniqueId(), "lobby", System.currentTimeMillis());
+        assertTrue(crossTicket.isPresent(), "Cross-server spawn respawn should create pending teleport ticket via onPostRespawn");
+        assertEquals("spawn:respawn", crossTicket.get().reason());
+        assertEquals(100.5, crossTicket.get().destination().x(), 1e-6);
+
         // 6. 切换 global-spawn: false 使用本服独立主城键
         spawnMod.moduleConfig().set("global-spawn", false);
         assertEquals("survival-1", spawnMod.activeSpawnKey());
 
         assertTrue(repo.delete("default"));
         assertTrue(repo.findByKey("default").isEmpty());
+
+        // 7. 停用模块后自动注销跨平台重生订阅（零泄漏）
+        spawnMod.moduleConfig().set("global-spawn", true);
+        repo.upsert(new SpawnRecord("default", hubLoc, 2000L));
+        spawnMod.refreshCacheAsync();
+        assertTrue(plugin.disableModuleAndSave(ModuleIds.SPAWN));
+        Location afterDisableOrigin = new Location(world, 2.5, 64.0, 2.5);
+        PlayerRespawnEvent afterDisableRespawn = new PlayerRespawnEvent(
+                guest, afterDisableOrigin, false, false, PlayerRespawnEvent.RespawnReason.DEATH);
+        Bukkit.getPluginManager().callEvent(afterDisableRespawn);
+        assertEquals(2.5, afterDisableRespawn.getRespawnLocation().getX(), 1e-6,
+                "Disabled spawn module must not intercept respawn events");
+    }
+
+    @Test
+    void spawnFirstJoinDeferredFlagSafeLocationAndWarningLog() throws Exception {
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.SPAWN));
+        SpawnModule spawnMod = (SpawnModule) plugin.moduleManager().getModule(ModuleIds.SPAWN).orElseThrow();
+        spawnMod.moduleConfig().set("first-join.enabled", true);
+        spawnMod.moduleConfig().set("first-join.delay-ticks", 1);
+        spawnMod.moduleConfig().set("teleport.warmup-seconds", 0);
+
+        List<String> warningLogs = new CopyOnWriteArrayList<>();
+        Handler logCapture = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                if (record != null && record.getLevel().intValue() >= Level.WARNING.intValue()
+                        && record.getMessage() != null) {
+                    warningLogs.add(record.getMessage());
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        plugin.getLogger().addHandler(logCapture);
+        try {
+            // 1. 未设置主城时首次入服：不得提前写入 first_join_done，并输出 WARNING 日志
+            PlayerMock newbieNoSpawn = server.addPlayer("NewbieNoSpawn");
+            scheduler.tick(3L);
+            assertFalse(plugin.storage().getPlayerFlag(
+                            newbieNoSpawn.getUniqueId(), ModuleIds.SPAWN, SpawnModule.KV_FIRST_JOIN_DONE, false),
+                    "first_join_done must not be marked when spawn is not configured");
+            assertTrue(warningLogs.stream().anyMatch(msg -> msg.contains("spawn:first-join") && msg.contains("尚未设置")),
+                    "Should log WARNING when first-join spawn is missing, got: " + warningLogs);
+
+            // 2. 主城设在不安全悬空点且模块 safe-location=true：传送失败、不落标、输出 WARNING
+            warningLogs.clear();
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    for (int y = 75; y <= 95; y++) {
+                        world.getBlockAt(100 + dx, y, 100 + dz).setType(Material.AIR);
+                    }
+                }
+            }
+            ServerLocation unsafeLoc = new ServerLocation("survival-1", "world", 100.5, 85.0, 100.5, 0f, 0f);
+            spawnMod.repository().upsert(new SpawnRecord("default", unsafeLoc, 1000L));
+            spawnMod.refreshCacheAsync();
+            spawnMod.moduleConfig().set("teleport.safe-location", true);
+
+            PlayerMock newbieUnsafe = server.addPlayer("NewbieUnsafe");
+            scheduler.tick(3L);
+            assertFalse(plugin.storage().getPlayerFlag(
+                            newbieUnsafe.getUniqueId(), ModuleIds.SPAWN, SpawnModule.KV_FIRST_JOIN_DONE, false),
+                    "first_join_done must not be marked when first-join teleport fails due to UNSAFE_LOCATION");
+            assertTrue(warningLogs.stream().anyMatch(msg -> msg.contains("UNSAFE_LOCATION")),
+                    "Should log WARNING with UNSAFE_LOCATION, got: " + warningLogs);
+
+            // 3. 模块级 teleport.safe-location=false（即使核心 safe-location-check=true）：放行传送并落标
+            warningLogs.clear();
+            spawnMod.moduleConfig().set("teleport.safe-location", false);
+            PlayerMock newbieBypassSafe = server.addPlayer("NewbieBypassSafe");
+            scheduler.tick(3L);
+            assertEquals(100.5, newbieBypassSafe.getLocation().getX(), 1e-6);
+            assertEquals(85.0, newbieBypassSafe.getLocation().getY(), 1e-6);
+            assertTrue(plugin.storage().getPlayerFlag(
+                            newbieBypassSafe.getUniqueId(), ModuleIds.SPAWN, SpawnModule.KV_FIRST_JOIN_DONE, false),
+                    "first_join_done should be marked once module safe-location=false teleport succeeds");
+
+            // 4. 设置安全主城且 safe-location=true：首次入服成功落地并写入 first_join_done=true
+            spawnMod.moduleConfig().set("teleport.safe-location", true);
+            prepareSafeSpot(world, 30, 70, -20);
+            ServerLocation safeHub = new ServerLocation("survival-1", "world", 30.5, 70.0, -19.5, 90f, 0f);
+            spawnMod.repository().upsert(new SpawnRecord("default", safeHub, 2000L));
+            spawnMod.refreshCacheAsync();
+
+            PlayerMock newbieOk = server.addPlayer("NewbieOk");
+            scheduler.tick(3L);
+            assertEquals(30.5, newbieOk.getLocation().getX(), 1e-6);
+            assertEquals(70.0, newbieOk.getLocation().getY(), 1e-6);
+            assertTrue(plugin.storage().getPlayerFlag(
+                            newbieOk.getUniqueId(), ModuleIds.SPAWN, SpawnModule.KV_FIRST_JOIN_DONE, false),
+                    "first_join_done must be written after successful first-join spawn teleport");
+        } finally {
+            plugin.getLogger().removeHandler(logCapture);
+        }
     }
 
     // =========================================================================

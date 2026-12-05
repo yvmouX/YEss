@@ -89,7 +89,7 @@ modules:
 | :--- | :--- | :--- | :--- |
 | `glow.require-permission-on-join` | Boolean | `false` | 登录恢复持久化发光状态时，是否要求玩家仍持有 `yess.command.glow` |
 | `night-vision.require-permission-on-join` | Boolean | `false` | 登录恢复夜视时，是否要求玩家仍持有 `yess.utility.nv` |
-| `night-vision.restore-on-respawn` | Boolean | `true` | 死亡重生后 1 tick 是否自动重新赋予夜视效果（发光也会同步恢复） |
+| `night-vision.restore-on-respawn` | Boolean | `true` | 死亡重生后是否经由三平台 `onPostRespawn`（Paper / Folia / Canvas 实体线程安全）自动重新赋予夜视效果（发光与飞行权限也会同步恢复） |
 | `fly.require-permission-on-join` | Boolean | `true` | 登录或切换世界恢复飞行状态时，是否要求玩家仍持有 `yess.utility.fly`（防止 VIP 到期后保留飞行） |
 | `god.require-permission-on-join` | Boolean | `true` | 登录恢复无敌状态时，是否要求玩家仍持有 `yess.utility.god` |
 | `god.prevent-hunger` | Boolean | `true` | 无敌模式下是否同时阻止饥饿度下降 |
