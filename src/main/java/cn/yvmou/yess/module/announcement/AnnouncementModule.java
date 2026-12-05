@@ -394,10 +394,10 @@ public final class AnnouncementModule extends EssModule implements Listener {
 
         // 4. 自定义进服消息（仅当 event-messages.enabled == true 时接管，默认 false 不干扰其他插件）
         if (cfg.eventMessages().enabled()) {
-            String template = firstJoin && !cfg.eventMessages().firstJoin().isEmpty()
+            String template = firstJoin && !cfg.eventMessages().firstJoin().isBlank()
                     ? cfg.eventMessages().firstJoin()
                     : cfg.eventMessages().join();
-            if (template.isEmpty()) {
+            if (template.isBlank()) {
                 if (cfg.eventMessages().suppressWhenEmpty()) {
                     event.joinMessage(null);
                 }
@@ -438,7 +438,7 @@ public final class AnnouncementModule extends EssModule implements Listener {
         AnnouncementConfig cfg = this.config;
         if (cfg != null && cfg.eventMessages().enabled()) {
             String template = cfg.eventMessages().quit();
-            if (template.isEmpty()) {
+            if (template.isBlank()) {
                 if (cfg.eventMessages().suppressWhenEmpty()) {
                     event.quitMessage(null);
                 }
@@ -519,19 +519,21 @@ public final class AnnouncementModule extends EssModule implements Listener {
                 }
             }
             case ACTION_BAR -> {
-                if (!entry.message().isEmpty()) {
+                if (!entry.message().isBlank()) {
                     player.sendActionBar(renderPlayerTemplate(entry.message(), player));
                 }
             }
             case TITLE -> {
-                Component title = renderPlayerTemplate(entry.title(), player);
-                Component subtitle = renderPlayerTemplate(entry.subtitle(), player);
-                Title.Times times = Title.Times.times(
-                        Duration.ofMillis(entry.fadeInTicks() * 50L),
-                        Duration.ofMillis(entry.stayTicks() * 50L),
-                        Duration.ofMillis(entry.fadeOutTicks() * 50L)
-                );
-                player.showTitle(Title.title(title, subtitle, times));
+                if (!entry.title().isBlank() || !entry.subtitle().isBlank()) {
+                    Component title = renderPlayerTemplate(entry.title(), player);
+                    Component subtitle = renderPlayerTemplate(entry.subtitle(), player);
+                    Title.Times times = Title.Times.times(
+                            Duration.ofMillis(entry.fadeInTicks() * 50L),
+                            Duration.ofMillis(entry.stayTicks() * 50L),
+                            Duration.ofMillis(entry.fadeOutTicks() * 50L)
+                    );
+                    player.showTitle(Title.title(title, subtitle, times));
+                }
             }
             case BOSS_BAR -> {
                 Component title = renderPlayerTemplate(entry.message(), player);

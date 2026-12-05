@@ -93,6 +93,7 @@ flowchart TD
 - 首次启用时自动从 JAR 内 `src/main/resources/modules/<模块ID>.yml` 释放至磁盘，并挂载 JAR 默认值作为缺省回退（升级版本新增配置键时无需删除旧文件）。
 - 模块专属提示全部写在 `modules/<模块ID>.yml` 的 `messages:` 节点下，彻底消除多模块抢写全局语言文件的维护冲突。
 - 若模块配置定义了 `messages.prefix` 则使用该前缀（设为空串 `""` 表示无前缀），省略则自动继承核心语言文件的 `prefix`。
+- **静默禁用单条提示**：在核心语言文件（`lang/messages_*.yml`）或任意模块配置（`modules/<模块ID>.yml`）的 `messages.*` 下，将任意消息显式设为 `""`（或纯空白字符串）即表示静音禁用该条提示（不发前缀、不发空行、不发 ActionBar/Title，且不回退默认值）。**切勿写成 `null` 或直接删除该键**——Bukkit 配置缺失键时会自动回退 JAR 内置默认文案。
 - 所有消息渲染均经由 `ComponentFormatter`，支持 MiniMessage 与传统颜色码，对普通文本内的 `{0}`/`{1}` 采用 Adventure `TagResolver` 嵌入以**完全阻断玩家输入注入 MiniMessage 标签**，并对 `<click:...>` 等标签属性内的参数自动转义。
 
 ---

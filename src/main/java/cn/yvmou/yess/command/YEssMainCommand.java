@@ -109,22 +109,29 @@ public final class YEssMainCommand {
                 || sender.hasPermission("yess.module.manage");
     }
 
+    private void sendPlainCore(@NotNull CommandSender sender, @NotNull String key, @NotNull Object... args) {
+        MessageService msg = plugin.coreMessages();
+        if (msg.has(key) && msg.raw(sender, key).isBlank()) {
+            return;
+        }
+        msg.sendComponent(sender, msg.component(sender, key, args));
+    }
+
     private void handleHelp(CommandSender sender, CommandContext ctx) {
         if (!hasAnyCorePermission(sender)) {
             plugin.coreMessages().send(sender, "common.no-permission");
             return;
         }
-        MessageService msg = plugin.coreMessages();
-        msg.sendComponent(sender, msg.component(sender, "command.help-header", plugin.getDescription().getVersion()));
-        msg.sendComponent(sender, msg.component(sender, "command.help-line", "/yess version", "查看版本与 YLib 溯源信息"));
-        msg.sendComponent(sender, msg.component(sender, "command.help-line", "/yess status", "查看存储、跨服与模块状态"));
-        msg.sendComponent(sender, msg.component(sender, "command.help-line", "/yess reload [module]", "重载核心配置或指定模块"));
-        msg.sendComponent(sender, msg.component(sender, "command.help-line", "/yess module list", "列出全部模块及开关状态"));
-        msg.sendComponent(sender, msg.component(sender, "command.help-line", "/yess module info <id>", "查看指定模块详细信息"));
-        msg.sendComponent(sender, msg.component(sender, "command.help-line", "/yess module enable <id>", "运行时启用模块并写入 config.yml"));
-        msg.sendComponent(sender, msg.component(sender, "command.help-line", "/yess module disable <id>", "运行时停用模块并写入 config.yml"));
-        msg.sendComponent(sender, msg.component(sender, "command.help-line", "/yess module reload <id>", "热重载指定已启用模块"));
-        msg.sendComponent(sender, msg.component(sender, "command.help-footer"));
+        sendPlainCore(sender, "command.help-header", plugin.getDescription().getVersion());
+        sendPlainCore(sender, "command.help-line", "/yess version", "查看版本与 YLib 溯源信息");
+        sendPlainCore(sender, "command.help-line", "/yess status", "查看存储、跨服与模块状态");
+        sendPlainCore(sender, "command.help-line", "/yess reload [module]", "重载核心配置或指定模块");
+        sendPlainCore(sender, "command.help-line", "/yess module list", "列出全部模块及开关状态");
+        sendPlainCore(sender, "command.help-line", "/yess module info <id>", "查看指定模块详细信息");
+        sendPlainCore(sender, "command.help-line", "/yess module enable <id>", "运行时启用模块并写入 config.yml");
+        sendPlainCore(sender, "command.help-line", "/yess module disable <id>", "运行时停用模块并写入 config.yml");
+        sendPlainCore(sender, "command.help-line", "/yess module reload <id>", "热重载指定已启用模块");
+        sendPlainCore(sender, "command.help-footer");
     }
 
     private void handleVersion(CommandSender sender, CommandContext ctx) {
@@ -138,18 +145,17 @@ public final class YEssMainCommand {
     }
 
     private void handleStatus(CommandSender sender, CommandContext ctx) {
-        MessageService msg = plugin.coreMessages();
         ModuleManager mm = plugin.moduleManager();
         String platform = plugin.scheduler().isFolia() ? "Folia/Canvas" : "Paper/Spigot";
 
-        msg.sendComponent(sender, msg.component(sender, "command.status-header"));
-        msg.sendComponent(sender, msg.component(sender, "command.status-server", plugin.coreConfig().serverId(), platform));
-        msg.sendComponent(sender, msg.component(sender, "command.status-storage", plugin.storage().describe()));
-        msg.sendComponent(sender, msg.component(sender, "command.status-cross-server",
-                plugin.crossServer().describe(), plugin.networkPlayers().getOnlineCount()));
-        msg.sendComponent(sender, msg.component(sender, "command.status-modules",
-                mm.getEnabledModules().size(), mm.getModules().size()));
-        msg.sendComponent(sender, msg.component(sender, "command.help-footer"));
+        sendPlainCore(sender, "command.status-header");
+        sendPlainCore(sender, "command.status-server", plugin.coreConfig().serverId(), platform);
+        sendPlainCore(sender, "command.status-storage", plugin.storage().describe());
+        sendPlainCore(sender, "command.status-cross-server",
+                plugin.crossServer().describe(), plugin.networkPlayers().getOnlineCount());
+        sendPlainCore(sender, "command.status-modules",
+                mm.getEnabledModules().size(), mm.getModules().size());
+        sendPlainCore(sender, "command.help-footer");
     }
 
     private void handleReloadAll(CommandSender sender, CommandContext ctx) {
@@ -184,20 +190,19 @@ public final class YEssMainCommand {
             plugin.coreMessages().send(sender, "common.no-permission");
             return;
         }
-        MessageService msg = plugin.coreMessages();
         ModuleManager mm = plugin.moduleManager();
         List<PluginModule> all = new ArrayList<>(mm.getModules());
         all.sort(Comparator.comparing(PluginModule::getId));
 
-        msg.sendComponent(sender, msg.component(sender, "command.module-list-header",
-                mm.getEnabledModules().size(), all.size()));
+        sendPlainCore(sender, "command.module-list-header",
+                mm.getEnabledModules().size(), all.size());
         for (PluginModule module : all) {
             String key = module.isEnabled()
                     ? "command.module-list-entry-enabled"
                     : "command.module-list-entry-disabled";
-            msg.sendComponent(sender, msg.component(sender, key, module.getId(), module.getDisplayName()));
+            sendPlainCore(sender, key, module.getId(), module.getDisplayName());
         }
-        msg.sendComponent(sender, msg.component(sender, "command.help-footer"));
+        sendPlainCore(sender, "command.help-footer");
     }
 
     private void handleModuleInfo(CommandSender sender, CommandContext ctx) {
@@ -208,27 +213,26 @@ public final class YEssMainCommand {
             return;
         }
         PluginModule mod = opt.get();
-        MessageService msg = plugin.coreMessages();
-        msg.sendComponent(sender, msg.component(sender, "command.module-info-header", mod.getId()));
-        msg.sendComponent(sender, msg.component(sender, "command.module-info-line", "名称", mod.getDisplayName()));
-        msg.sendComponent(sender, msg.component(sender, "command.module-info-line", "状态", mod.getState().name()));
+        sendPlainCore(sender, "command.module-info-header", mod.getId());
+        sendPlainCore(sender, "command.module-info-line", "名称", mod.getDisplayName());
+        sendPlainCore(sender, "command.module-info-line", "状态", mod.getState().name());
         if (!mod.getDescription().isBlank()) {
-            msg.sendComponent(sender, msg.component(sender, "command.module-info-line", "简介", mod.getDescription()));
+            sendPlainCore(sender, "command.module-info-line", "简介", mod.getDescription());
         }
         if (mod instanceof EssModule ess) {
-            msg.sendComponent(sender, msg.component(sender, "command.module-info-line", "配置文件", ess.getConfigResourcePath()));
+            sendPlainCore(sender, "command.module-info-line", "配置文件", ess.getConfigResourcePath());
         }
         if (mod.getContext() != null) {
-            msg.sendComponent(sender, msg.component(sender, "command.module-info-line", "已注册命令",
-                    String.join(", ", mod.getContext().getRegisteredCommands())));
-            msg.sendComponent(sender, msg.component(sender, "command.module-info-line", "监听器 / 任务数",
-                    mod.getContext().getListenerCount() + " / " + mod.getContext().getActiveTaskCount()));
+            sendPlainCore(sender, "command.module-info-line", "已注册命令",
+                    String.join(", ", mod.getContext().getRegisteredCommands()));
+            sendPlainCore(sender, "command.module-info-line", "监听器 / 任务数",
+                    mod.getContext().getListenerCount() + " / " + mod.getContext().getActiveTaskCount());
         }
         if (mod.getLastError() != null) {
-            msg.sendComponent(sender, msg.component(sender, "command.module-info-line", "最近异常",
-                    String.valueOf(mod.getLastError().getMessage())));
+            sendPlainCore(sender, "command.module-info-line", "最近异常",
+                    String.valueOf(mod.getLastError().getMessage()));
         }
-        msg.sendComponent(sender, msg.component(sender, "command.help-footer"));
+        sendPlainCore(sender, "command.help-footer");
     }
 
     private void handleModuleEnable(CommandSender sender, CommandContext ctx) {

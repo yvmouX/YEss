@@ -741,6 +741,80 @@ class UtilityModulesTest {
         assertTrue(player.isCollidable(), "AFK disable cleanup must restore player collidable=true");
     }
 
+    @Test
+    void emptyMessagesSilenceKitFirstJoinAfkBroadcastAndSuicideBroadcastWithoutFallback() throws Exception {
+        // 1. Kit 模块：将 modules/kit.yml 的 messages.first-join-granted 设为 "" 后重载，首次入服照常发物品但不发任何消息/前缀
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.KIT));
+        KitModule kitMod = (KitModule) plugin.moduleManager().getModule(ModuleIds.KIT).orElseThrow();
+
+        ItemStack[] starterItems = new ItemStack[9];
+        starterItems[0] = new ItemStack(Material.IRON_SWORD, 1);
+        starterItems[1] = new ItemStack(Material.BREAD, 5);
+        String blob = KitItemSerializer.serializeToBase64(starterItems);
+        kitMod.repository().saveKit(new KitDefinition(
+                "starter", "新手礼包", null, 0L, 1, true, blob, System.currentTimeMillis()
+        ));
+        kitMod.reloadKitCacheAsync().get();
+
+        // 直接写回磁盘 modules/kit.yml 并热重载，验证不会回退 JAR 内置默认文案
+        kitMod.moduleConfig().set("messages.first-join-granted", "");
+        kitMod.moduleConfig().set("messages.claimed", "   ");
+        kitMod.saveModuleConfig();
+        assertTrue(plugin.reloadSingleModule(ModuleIds.KIT));
+        assertEquals("", kitMod.moduleConfig().getString("messages.first-join-granted"),
+                "Explicit empty string in modules/kit.yml must not fall back to JAR default");
+
+        PlayerMock newbie = server.addPlayer("SilentNewbie");
+        while (newbie.nextComponentMessage() != null) {
+            // drain any pre-existing messages
+        }
+        // 推进 25 tick 触发 first-join.delay-ticks (默认 20 tick)
+        scheduler.tick(25);
+
+        assertTrue(newbie.getInventory().contains(Material.IRON_SWORD), "First-join kit sword should be delivered");
+        assertTrue(newbie.getInventory().contains(Material.BREAD), "First-join kit bread should be delivered");
+        assertNull(newbie.nextComponentMessage(),
+                "Silenced messages.first-join-granted must send neither [YEss] prefix nor default text");
+
+        // 2. 手动领取另一个礼包时 messages.claimed 为纯空白也完全静音
+        kitMod.repository().saveKit(new KitDefinition(
+                "daily", "每日补给", null, 0L, 0, false, blob, System.currentTimeMillis()
+        ));
+        kitMod.reloadKitCacheAsync().get();
+        newbie.setOp(true);
+        assertTrue(newbie.performCommand("kit get daily"));
+        assertNull(newbie.nextComponentMessage(),
+                "Whitespace messages.claimed must send zero chat lines");
+
+        // 3. AFK 广播与 Suicide 广播置空时均不得绕过静默逻辑发送空行或 [YEss] 前缀
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.AFK));
+        AfkModule afkMod = (AfkModule) plugin.moduleManager().getModule(ModuleIds.AFK).orElseThrow();
+        afkMod.moduleConfig().set("messages.afk-enter-broadcast", "");
+        afkMod.moduleConfig().set("messages.afk-leave-broadcast", "   ");
+        afkMod.saveModuleConfig();
+        assertTrue(plugin.reloadSingleModule(ModuleIds.AFK));
+
+        PlayerMock bystander = server.addPlayer("SilentBystander");
+        while (bystander.nextComponentMessage() != null) {
+            // drain
+        }
+        assertTrue(newbie.performCommand("afk"));
+        assertTrue(afkMod.isAfk(newbie.getUniqueId()));
+        assertNull(bystander.nextComponentMessage(), "Silenced afk-enter-broadcast must not broadcast empty lines");
+
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.PLAYER_UTILITY));
+        PlayerUtilityModule utilMod = (PlayerUtilityModule) plugin.moduleManager().getModule(ModuleIds.PLAYER_UTILITY).orElseThrow();
+        utilMod.moduleConfig().set("suicide.broadcast", true);
+        utilMod.moduleConfig().set("messages.suicide-self", "");
+        utilMod.moduleConfig().set("messages.suicide-broadcast", "");
+        utilMod.saveModuleConfig();
+        assertTrue(plugin.reloadSingleModule(ModuleIds.PLAYER_UTILITY));
+
+        assertTrue(newbie.performCommand("suicide"));
+        assertNull(newbie.nextComponentMessage(), "Silenced suicide-self/broadcast must not send prefix");
+        assertNull(bystander.nextComponentMessage(), "Silenced suicide-broadcast must not send [YEss] prefix to others");
+    }
+
     // ==================== 内存跨服总线 Mock ====================
 
     private static final class InMemoryBus implements CrossServerBus {

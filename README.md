@@ -52,7 +52,7 @@ YEss 基于自研基础框架 **[YLib](https://github.com/yvmouX/YLib)** 构建�
 | YLib 仓库 | `https://github.com/yvmouX/YLib` |
 | YLib 版本 | `1.0.0-beta10` |
 | YLib 分支 | `main` |
-| YLib Commit | `64d39f30f3d5e09223ce024c74ac037ef1cac15a`（简写 `64d39f3`） |
+| YLib Commit | `45b3ef7f2b8d8347e7776853eaf06522e3817c02`（简写 `45b3ef7`） |
 | 附带补丁 | `none`（所有框架增强与修复均已直接合入本地 YLib `main` 分支） |
 | JAR 内溯源标记 | `META-INF/ylib-version.properties`、`META-INF/MANIFEST.MF`、`plugin.yml` |
 

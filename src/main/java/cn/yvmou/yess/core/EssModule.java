@@ -286,6 +286,30 @@ public abstract class EssModule extends PluginModule {
         return moduleConfig.getString(path);
     }
 
+    /**
+     * 判断指定消息键是否已被显式设为静默（空字符串或纯空白）。
+     * <p>
+     * 优先检查模块配置 {@code modules/<id>.yml} 的 {@code messages.<key>}；
+     * 若模块未定义该键，则回退检查核心语言文件（仅在核心键存在时检查，避免重复缺失键告警）。
+     * </p>
+     */
+    protected final boolean isMessageSilenced(@Nullable CommandSender sender, @NotNull String key) {
+        String tpl = lookupModuleMessageTemplate(key);
+        if (tpl != null) {
+            return tpl.isBlank();
+        }
+        return isCoreMessageSilenced(sender, key);
+    }
+
+    private boolean isCoreMessageSilenced(@Nullable CommandSender sender, @NotNull String key) {
+        MessageService core = coreMessages();
+        if (!core.has(key)) {
+            return false;
+        }
+        String rendered = sender != null ? core.raw(sender, key) : core.raw(key);
+        return rendered.isBlank();
+    }
+
     @NotNull
     protected final Component modulePrefix(@NotNull CommandSender sender) {
         String customPrefix = moduleConfig.getString("messages.prefix");
@@ -315,29 +339,61 @@ public abstract class EssModule extends PluginModule {
 
     /**
      * 发送带前缀的模块消息（优先读 {@code modules/<id>.yml} 的 {@code messages.<key>}，缺失时回退核心语言文件）。
+     * 若模板为空字符串或纯空白则静默跳过（不发前缀、不发空行、不回退核心语言）。
      */
     protected final void send(@NotNull CommandSender sender, @NotNull String key, @NotNull Object... args) {
-        Component body = component(sender, key, args);
+        String tpl = lookupModuleMessageTemplate(key);
+        if (tpl != null) {
+            if (tpl.isBlank()) {
+                return;
+            }
+            Component body = ComponentFormatter.format(tpl, args);
+            coreMessages().sendComponent(sender, modulePrefix(sender).append(body));
+            return;
+        }
+        String customPrefix = moduleConfig.getString("messages.prefix");
+        if (customPrefix == null) {
+            coreMessages().send(sender, key, args);
+            return;
+        }
+        if (isCoreMessageSilenced(sender, key)) {
+            return;
+        }
+        Component body = coreMessages().component(sender, key, args);
         coreMessages().sendComponent(sender, modulePrefix(sender).append(body));
     }
 
     /**
-     * 发送不带前缀的模块消息。
+     * 发送不带前缀的模块消息（模板为空字符串或纯空白时静默跳过）。
      */
     protected final void sendPlain(@NotNull CommandSender sender, @NotNull String key, @NotNull Object... args) {
-        coreMessages().sendComponent(sender, component(sender, key, args));
+        String tpl = lookupModuleMessageTemplate(key);
+        if (tpl != null) {
+            if (tpl.isBlank()) {
+                return;
+            }
+            coreMessages().sendComponent(sender, ComponentFormatter.format(tpl, args));
+            return;
+        }
+        if (isCoreMessageSilenced(sender, key)) {
+            return;
+        }
+        coreMessages().sendComponent(sender, coreMessages().component(sender, key, args));
     }
 
     /**
-     * 发送任意 MiniMessage 文本（自动附加模块前缀）。
+     * 发送任意 MiniMessage 文本（自动附加模块前缀；文本为空或纯空白时静默跳过）。
      */
     protected final void sendRaw(@NotNull CommandSender sender, @NotNull String miniMessageTemplate, @NotNull Object... args) {
+        if (miniMessageTemplate.isBlank()) {
+            return;
+        }
         Component body = ComponentFormatter.format(miniMessageTemplate, args);
         coreMessages().sendComponent(sender, modulePrefix(sender).append(body));
     }
 
     /**
-     * 直接发送核心语言文件消息（如 {@code common.no-permission}）。
+     * 直接发送核心语言文件消息（如 {@code common.no-permission}；模板为空或纯空白时静默跳过）。
      */
     protected final void sendCore(@NotNull CommandSender sender, @NotNull String coreKey, @NotNull Object... args) {
         coreMessages().send(sender, coreKey, args);
@@ -346,6 +402,9 @@ public abstract class EssModule extends PluginModule {
     protected final void sendActionBar(@NotNull Player player, @NotNull String key, @NotNull Object... args) {
         String tpl = lookupModuleMessageTemplate(key);
         if (tpl != null) {
+            if (tpl.isBlank()) {
+                return;
+            }
             player.sendActionBar(ComponentFormatter.format(tpl, args));
         } else {
             coreMessages().sendActionBar(player, key, args);
@@ -361,8 +420,13 @@ public abstract class EssModule extends PluginModule {
             int fadeOutTicks,
             @NotNull Object... args
     ) {
-        Component title = titleKey == null ? Component.empty() : component(player, titleKey, args);
-        Component subtitle = subtitleKey == null ? Component.empty() : component(player, subtitleKey, args);
+        boolean hasTitle = titleKey != null && !titleKey.isBlank() && !isMessageSilenced(player, titleKey);
+        boolean hasSubtitle = subtitleKey != null && !subtitleKey.isBlank() && !isMessageSilenced(player, subtitleKey);
+        if (!hasTitle && !hasSubtitle) {
+            return;
+        }
+        Component title = hasTitle ? component(player, titleKey, args) : Component.empty();
+        Component subtitle = hasSubtitle ? component(player, subtitleKey, args) : Component.empty();
         Title.Times times = Title.Times.times(
                 Duration.ofMillis(Math.max(0, fadeInTicks) * 50L),
                 Duration.ofMillis(Math.max(0, stayTicks) * 50L),

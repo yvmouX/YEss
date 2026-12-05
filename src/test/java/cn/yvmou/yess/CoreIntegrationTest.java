@@ -23,21 +23,26 @@ import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import net.kyori.adventure.title.Title;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Sound;
 import org.bukkit.World;
+import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Player;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
+import org.mockito.Mockito;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -572,6 +577,81 @@ class CoreIntegrationTest {
         assertEquals(CrossServerMode.NONE, mysqlFallback.getMode());
     }
 
+    @Test
+    void blankModuleAndCoreMessagesAreSilentlySuppressedWithoutPrefixOrFallback() throws Exception {
+        assertTrue(plugin.enableModuleAndSave("demo"));
+        PlayerMock player = server.addPlayer("SilentTester");
+        player.setOp(true);
+        while (player.nextComponentMessage() != null) {
+            // drain join messages if any
+        }
+
+        // 1. 模块消息设为 "" 或纯空白：send / sendPlain / sendRaw 均不发送前缀或空行
+        demoModule.moduleConfig().set("messages.hello", "");
+        demoModule.moduleConfig().set("messages.spaces", "   \t  ");
+        demoModule.moduleConfig().set("messages.bar", "");
+        demoModule.moduleConfig().set("messages.title_a", "");
+        demoModule.moduleConfig().set("messages.title_b", "   ");
+        demoModule.moduleConfig().set("messages.title_real", "<gold>仅主标题");
+        demoModule.saveModuleConfig();
+        assertTrue(plugin.reloadSingleModule("demo"));
+
+        demoModule.callSend(player, "hello", player.getName());
+        demoModule.callSend(player, "spaces");
+        demoModule.callSendPlain(player, "hello", player.getName());
+        demoModule.callSendPlain(player, "spaces");
+        demoModule.callSendRaw(player, "");
+        demoModule.callSendRaw(player, "   ");
+        assertNull(player.nextComponentMessage(), "Blank module messages and sendRaw must emit zero chat lines");
+
+        // ActionBar 与 Title 皆为空时不调用底层发送；仅其一非空时正常发送
+        Player mockPlayer = Mockito.mock(Player.class);
+        demoModule.callSendActionBar(mockPlayer, "bar");
+        demoModule.callSendTitle(mockPlayer, "title_a", "title_b", 5, 20, 5);
+        demoModule.callSendTitle(mockPlayer, null, "title_b", 5, 20, 5);
+        Mockito.verify(mockPlayer, Mockito.never()).sendActionBar(Mockito.any(Component.class));
+        Mockito.verify(mockPlayer, Mockito.never()).showTitle(Mockito.any(Title.class));
+
+        demoModule.callSendTitle(mockPlayer, "title_real", "title_b", 5, 20, 5);
+        Mockito.verify(mockPlayer, Mockito.times(1)).showTitle(Mockito.any(Title.class));
+
+        // 2. 核心语言文件键设为 ""：模块回退核心语言（无论是否自定义 module prefix）与 sendCore 均静默跳过
+        File coreLang = new File(new File(plugin.getDataFolder(), "lang"), "messages_zh_CN.yml");
+        assertTrue(coreLang.isFile());
+        YamlConfiguration langYaml = YamlConfiguration.loadConfiguration(coreLang);
+        langYaml.set("common.no-permission", "");
+        langYaml.set("command.help-footer", "");
+        langYaml.save(coreLang);
+        plugin.coreMessages().reload();
+
+        demoModule.callSend(player, "common.no-permission");
+        demoModule.callSendPlain(player, "common.no-permission");
+        demoModule.callSendCore(player, "common.no-permission");
+        assertNull(player.nextComponentMessage(), "Silenced core key must not emit default prefix");
+
+        // 即使模块配置了自定义 messages.prefix，回退到已静音的核心键也不得强拼前缀
+        demoModule.moduleConfig().set("messages.prefix", "<aqua>[CustomDemo] ");
+        demoModule.callSend(player, "common.no-permission");
+        assertNull(player.nextComponentMessage(), "Silenced core key must not emit custom module prefix");
+
+        // /yess help 中被置空的 command.help-footer 不应输出空行
+        server.dispatchCommand(player, "yess help");
+        List<String> helpLines = new ArrayList<>();
+        String line;
+        while ((line = nextPlain(player)) != null) {
+            helpLines.add(line);
+        }
+        assertFalse(helpLines.isEmpty());
+        assertTrue(helpLines.stream().noneMatch(String::isBlank),
+                "Silenced command.help-footer must not emit blank line, got: " + helpLines);
+
+        // 恢复非空模块消息后正常带自定义前缀发送
+        demoModule.moduleConfig().set("messages.hello", "<green>你好 <white>{0}</white>");
+        demoModule.callSend(player, "hello", "Steve");
+        String normal = nextPlain(player);
+        assertEquals("[CustomDemo] 你好 Steve", normal);
+    }
+
     private static final class DemoModule extends EssModule {
         final AtomicInteger schemaInitCount = new AtomicInteger();
         final AtomicReference<String> lastCrossServerNote = new AtomicReference<>();
@@ -596,6 +676,30 @@ class CoreIntegrationTest {
             context.registerCommand(CommandNode.literal("democmd").executes((s, c) -> send(s, "hello", s.getName())));
             registerPlaceholder("demo_status", p -> "on");
             subscribeCrossServer("ping", msg -> lastCrossServerNote.set(msg.getString("note")));
+        }
+
+        void callSend(@NotNull CommandSender sender, @NotNull String key, @NotNull Object... args) {
+            send(sender, key, args);
+        }
+
+        void callSendPlain(@NotNull CommandSender sender, @NotNull String key, @NotNull Object... args) {
+            sendPlain(sender, key, args);
+        }
+
+        void callSendRaw(@NotNull CommandSender sender, @NotNull String tpl, @NotNull Object... args) {
+            sendRaw(sender, tpl, args);
+        }
+
+        void callSendCore(@NotNull CommandSender sender, @NotNull String key, @NotNull Object... args) {
+            sendCore(sender, key, args);
+        }
+
+        void callSendActionBar(@NotNull Player player, @NotNull String key, @NotNull Object... args) {
+            sendActionBar(player, key, args);
+        }
+
+        void callSendTitle(@NotNull Player player, @Nullable String t, @Nullable String s, int fi, int st, int fo, @NotNull Object... args) {
+            sendTitle(player, t, s, fi, st, fo, args);
         }
     }
 

@@ -1514,14 +1514,16 @@ public final class ModerationModule extends EssModule {
             @NotNull String message,
             boolean publishCrossServer
     ) {
-        Component formatted = component("staffchat-format", originServer, senderName, message);
-        for (Player online : Bukkit.getOnlinePlayers()) {
-            if (hasPermission(online, PERM_STAFFCHAT)) {
-                coreMessages().sendComponent(online, formatted);
+        if (!isMessageSilenced(null, "staffchat-format")) {
+            Component formatted = component("staffchat-format", originServer, senderName, message);
+            for (Player online : Bukkit.getOnlinePlayers()) {
+                if (hasPermission(online, PERM_STAFFCHAT)) {
+                    coreMessages().sendComponent(online, formatted);
+                }
             }
-        }
-        if (config.staffChatLogConsole()) {
-            coreMessages().sendComponent(Bukkit.getConsoleSender(), formatted);
+            if (config.staffChatLogConsole()) {
+                coreMessages().sendComponent(Bukkit.getConsoleSender(), formatted);
+            }
         }
         if (publishCrossServer) {
             publishCrossServer(ACTION_STAFF_CHAT, b -> b

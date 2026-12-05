@@ -389,7 +389,7 @@ public final class WarpModule extends EssModule {
             String descText = warp.description().isBlank()
                     ? moduleConfig().getString("default-description", "公共地标")
                     : warp.description();
-            Component line = component(
+            sendPlain(
                     sender,
                     "list-entry",
                     warp.warpName(),
@@ -398,7 +398,6 @@ public final class WarpModule extends EssModule {
                     loc.world(),
                     "/warp " + warp.warpName()
             );
-            coreMessages().sendComponent(sender, line);
         }
         sendPlain(sender, "list-footer");
     }

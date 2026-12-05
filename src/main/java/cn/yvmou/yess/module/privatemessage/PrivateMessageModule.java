@@ -703,6 +703,9 @@ public final class PrivateMessageModule extends EssModule implements Listener {
             @NotNull String targetServer,
             @NotNull Component msgComp
     ) {
+        if (isMessageSilenced(null, "socialspy-format")) {
+            return;
+        }
         Component line = component("socialspy-format", senderName, targetName, msgComp, sourceServer, targetServer);
         for (Player player : Bukkit.getOnlinePlayers()) {
             UUID uid = player.getUniqueId();

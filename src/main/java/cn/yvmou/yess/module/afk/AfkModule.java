@@ -180,10 +180,11 @@ public final class AfkModule extends EssModule {
         boolean broadcastLocal = cfg.getBoolean("broadcast.local", true);
         boolean broadcastCross = cfg.getBoolean("broadcast.cross-server", false);
         if (broadcastLocal) {
-            Component msg = cleanedReason == null
-                    ? component("afk-enter-broadcast", player.getName())
-                    : component("afk-enter-reason-broadcast", player.getName(), cleanedReason);
-            broadcastLocalComponent(msg);
+            if (cleanedReason == null) {
+                broadcastLocalPlain("afk-enter-broadcast", player.getName());
+            } else {
+                broadcastLocalPlain("afk-enter-reason-broadcast", player.getName(), cleanedReason);
+            }
         } else {
             if (cleanedReason == null) {
                 send(player, "afk-self-enter");
@@ -214,7 +215,7 @@ public final class AfkModule extends EssModule {
         boolean broadcastCross = notify && cfg.getBoolean("broadcast.cross-server", false);
         if (notify) {
             if (broadcastLocal) {
-                broadcastLocalComponent(component("afk-leave-broadcast", player.getName()));
+                broadcastLocalPlain("afk-leave-broadcast", player.getName());
             } else {
                 send(player, "afk-self-leave");
             }
@@ -297,15 +298,15 @@ public final class AfkModule extends EssModule {
 
         if (name != null && msg.getBoolean("broadcast", false)
                 && moduleConfig().getBoolean("broadcast.cross-server", false)) {
-            Component text;
             if (afk) {
-                text = (reason == null || reason.isBlank())
-                        ? component("afk-enter-cross-server", remoteServer, name)
-                        : component("afk-enter-reason-cross-server", remoteServer, name, reason);
+                if (reason == null || reason.isBlank()) {
+                    broadcastLocalPlain("afk-enter-cross-server", remoteServer, name);
+                } else {
+                    broadcastLocalPlain("afk-enter-reason-cross-server", remoteServer, name, reason);
+                }
             } else {
-                text = component("afk-leave-cross-server", remoteServer, name);
+                broadcastLocalPlain("afk-leave-cross-server", remoteServer, name);
             }
-            broadcastLocalComponent(text);
         }
     }
 
@@ -320,7 +321,11 @@ public final class AfkModule extends EssModule {
         return moduleConfig().getString("placeholder.tag", "[AFK]");
     }
 
-    private void broadcastLocalComponent(@NotNull Component component) {
+    private void broadcastLocalPlain(@NotNull String key, @NotNull Object... args) {
+        if (isMessageSilenced(null, key)) {
+            return;
+        }
+        Component component = component(key, args);
         for (Player online : Bukkit.getOnlinePlayers()) {
             coreMessages().sendComponent(online, component);
         }

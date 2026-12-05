@@ -912,6 +912,9 @@ public final class TeamModule extends EssModule implements Listener {
             @NotNull String rawMessage,
             boolean allowColor
     ) {
+        if (isMessageSilenced(null, "team-chat-format")) {
+            return;
+        }
         Component msgComp = allowColor ? AMPERSAND_LEGACY.deserialize(rawMessage) : Component.text(rawMessage);
         Component line = component("team-chat-format", team.name(), roleBadge, senderName, sourceServer, msgComp);
         for (UUID memberUuid : team.members().keySet()) {

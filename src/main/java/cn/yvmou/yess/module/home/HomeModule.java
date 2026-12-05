@@ -555,7 +555,7 @@ public final class HomeModule extends EssModule implements Listener {
         String commandPrefix = isSelf ? "/home " : "/home " + ownerName + ":";
         for (HomeRecord rec : sorted) {
             ServerLocation loc = rec.location();
-            Component line = component(
+            sendPlain(
                     sender,
                     isSelf ? "list-entry" : "list-entry-other",
                     rec.homeName(),
@@ -566,7 +566,6 @@ public final class HomeModule extends EssModule implements Listener {
                     String.format(Locale.ROOT, "%.1f", loc.z()),
                     commandPrefix + rec.homeName()
             );
-            coreMessages().sendComponent(sender, line);
         }
         sendPlain(sender, "list-footer");
     }

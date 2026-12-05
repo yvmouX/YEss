@@ -863,10 +863,9 @@ public final class PlayerUtilityModule extends EssModule {
                 }
             }
             send(player, "suicide-self");
-            if (broadcast) {
-                Component msg = modulePrefix(player).append(component("suicide-broadcast", player.getName()));
+            if (broadcast && !isMessageSilenced(null, "suicide-broadcast")) {
                 for (Player online : Bukkit.getOnlinePlayers()) {
-                    coreMessages().sendComponent(online, msg);
+                    send(online, "suicide-broadcast", player.getName());
                 }
             }
         });

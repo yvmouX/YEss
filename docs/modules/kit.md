@@ -85,7 +85,7 @@ modules:
 | `gui.editor-title` | String | `"<dark_green>编辑礼包：<white>{0}</white> <dark_gray>(关闭保存)"` | 编辑 GUI 标题（支持 MiniMessage，`{0}` 为礼包展示名） |
 | `first-join.enabled` | Boolean | `true` | 是否启用首次入服自动发放 `first_join = true` 礼包 |
 | `first-join.delay-ticks` | Long | `20` | 玩家登录后延迟发放新手礼包的 tick 数（最低 `1`，默认 `20` tick = `1` 秒） |
-| `messages.*` | Section | 见模板 | 全部领取、冷却、限次、背包满、管理操作与可点击列表文案 |
+| `messages.*` | Section | 见模板 | 全部领取、冷却、限次、背包满、管理操作与可点击列表文案；将任意项设为 `""`（空字符串）即可静默禁用该条提示（如 `first-join-granted: ""` 静音关闭新手礼包入服提示，不发前缀也不发空行；**切勿写成 `null` 或删除该键**，缺失键会回退默认值） |
 
 ### 典型 YAML 配置示例
 
