@@ -107,13 +107,14 @@ class UtilityModulesTest {
     // ==================== 1. 模块注册、默认配置与 UTF-8 无 BOM 校验 ====================
 
     @Test
-    void allFiveUtilityModulesRegisteredDisabledByDefaultWithValidConfigs() throws Exception {
+    void allSixUtilityModulesRegisteredDisabledByDefaultWithValidConfigs() throws Exception {
         List<String> expectedIds = List.of(
                 ModuleIds.WORKBENCH,
                 ModuleIds.PLAYER_UTILITY,
                 ModuleIds.PLAYER_INFO,
                 ModuleIds.KIT,
-                ModuleIds.AFK
+                ModuleIds.AFK,
+                ModuleIds.FLIGHT
         );
 
         for (String id : expectedIds) {

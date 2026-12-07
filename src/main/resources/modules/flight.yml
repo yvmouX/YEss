@@ -1,0 +1,329 @@
+# ==============================================================================
+# YEss 模块配置：flight（飞行能量系统）
+# 说明：
+#   1. 采用双池飞行能量模型：基础池（daily）可按每日重置或自然恢复补满，
+#      额外池（extra）为永久结余，不受每日重置清零，可通过物品充能/金币购买获得。
+#   2. 主命令固定为 /flight（别名 /fe、/flyenergy），避免与 player-utility 或 SweetFlight 冲突；
+#      如需启用 /fly 快捷命令，请关闭其他插件的 /fly 并将下方 features.fly-shortcut 设为 true。
+# ==============================================================================
+
+features:
+  # 是否额外动态注册 /fly [player] 快捷开关命令直连飞行能量系统（默认 false 避免命令冲突）
+  fly-shortcut: false
+  # 是否启用物品充能（/flight charge [all] 及可选右键充能道具）
+  item-charge: true
+  # 是否启用 Vault 经济金币购能（/flight buy <数量>）
+  vault-buy: true
+
+# 全局默认额外能量池上限（-1 表示无上限，支持时长写法如 2h / 7200；权限组可单独覆写）
+extra-max-capacity: 7200
+
+# 双池消耗顺序：
+#   DAILY_FIRST - 优先消耗每日基础池，耗尽后再消耗额外储存池（推荐）
+#   EXTRA_FIRST - 优先消耗额外储存池，耗尽后再消耗每日基础池
+consume-order: "DAILY_FIRST"
+
+# ------------------------------------------------------------------------------
+# 权限分组配置（玩家拥有 yess.flight.group.<组名> 即可匹配；多组匹配按 priority 数值最小优先）
+# 另支持直接授予 yess.flight.infinite 权限获得无限飞行能量
+# ------------------------------------------------------------------------------
+groups:
+  default:
+    priority: 1000
+    # 每日基础池容量（支持纯秒数如 300、时长如 5m / 2h / 1h30m、或 infinite / -1）
+    daily-capacity: "5m"
+    # 该组额外储存池上限（-1 表示无上限）
+    max-extra-capacity: "2h"
+    # 可选覆写该组自然恢复速率（能量/秒；不填则继承 recovery.passive.rate-per-second）
+    # regen-per-second: 0.5
+  vip:
+    priority: 40
+    daily-capacity: "15m"
+    max-extra-capacity: "4h"
+    regen-per-second: 0.8
+  vipp:
+    priority: 30
+    daily-capacity: "30m"
+    max-extra-capacity: "6h"
+    regen-per-second: 1.0
+  mvp:
+    priority: 20
+    daily-capacity: "1h"
+    max-extra-capacity: "12h"
+    regen-per-second: 1.5
+  mvpp:
+    priority: 10
+    daily-capacity: "2h"
+    max-extra-capacity: -1
+    regen-per-second: 2.0
+  infinite:
+    priority: 1
+    daily-capacity: "infinite"
+    max-extra-capacity: -1
+
+# ------------------------------------------------------------------------------
+# 基础池补充与恢复机制
+# ------------------------------------------------------------------------------
+recovery:
+  # 恢复模式：
+  #   DAILY_RESET   - 每日到达重置时间自动补满基础池（跨服一致按逻辑日期判定）
+  #   PASSIVE_REGEN - 落地/未飞行时按速率自然缓慢恢复至基础池上限
+  #   BOTH          - 两者同时启用（每日重置补满 + 日间落地缓慢回充）
+  mode: "DAILY_RESET"
+  # 每日重置时刻（24 小时制 HH:mm）
+  daily-reset-time: "04:00"
+  # 每日重置时区（如 Asia/Shanghai、UTC 或 system）
+  timezone: "Asia/Shanghai"
+  # 自然恢复参数（当 mode 为 PASSIVE_REGEN 或 BOTH 时生效）
+  passive:
+    # 默认自然恢复速率（能量/秒）
+    rate-per-second: 0.5
+    # 是否要求玩家双脚着地才恢复能量
+    require-on-ground: true
+    # 结束飞行后暂停自然恢复的延迟秒数
+    delay-after-flight-seconds: 5
+
+# ------------------------------------------------------------------------------
+# 飞行耗能规则
+# ------------------------------------------------------------------------------
+consumption:
+  # 基础消耗速率（能量/秒）
+  base-per-second: 1.0
+  # true：仅真正离地悬空飞行时扣能；false：开启飞行模式即持续扣能
+  consume-while-hovering-only: true
+  # 空中疾飞（冲刺状态）耗能倍率
+  sprint-multiplier: 1.5
+  # 检测与扣能周期（Tick，20 = 1 秒，最小 5）
+  tick-interval-ticks: 20
+
+# ------------------------------------------------------------------------------
+# 世界控制与分世界耗能倍率（拥有 yess.flight.bypass.world 权限可绕过世界禁飞限制）
+# ------------------------------------------------------------------------------
+worlds:
+  # 世界处理模式：
+  #   HANDLE_ALL - 默认全部世界允许，屏蔽 blacklist 中的世界
+  #   NOT_HANDLE - 默认全部世界禁飞，仅允许 whitelist 中的世界
+  mode: "HANDLE_ALL"
+  whitelist: []
+  blacklist: []
+  # 按世界自定义消耗倍率（0.0 表示免费飞行，1.5 表示 1.5 倍耗能）
+  multipliers: {}
+  # 示例：
+  #   world_lobby: 0.0
+  #   world_nether: 1.5
+
+# ------------------------------------------------------------------------------
+# 第三方软挂钩（服务端未安装对应插件时自动静默跳过，零报错）
+# ------------------------------------------------------------------------------
+hooks:
+  dominion:
+    # 是否启用 Dominion 领地免费无限飞行
+    enabled: true
+    # true：要求为领地主人、拥有 FLY/ADMIN 权限或领地成员；false：任意玩家在领地内皆可免费飞
+    require-permission: true
+    # 当 Dominion 未开启内置 fly 旗标时，是否允许领地成员免费飞行（陌生访客始终不允许）
+    allow-members: true
+
+# ------------------------------------------------------------------------------
+# 战斗受击中断（拥有 yess.flight.bypass.combat 权限可免疫）
+# ------------------------------------------------------------------------------
+combat:
+  # 受到玩家攻击（含投射物/TNT/药水/宠物）时立即关闭飞行
+  cancel-on-pvp: true
+  # 受到怪物/环境实体攻击时立即关闭飞行
+  cancel-on-pve: false
+  # 受击中断后禁止重新开启飞行的战斗冷却时间（秒）
+  cooldown-seconds: 10
+  # 空中受击中断时是否给予一次性高空免摔保护
+  grant-fall-protection: true
+  # 是否将驯服宠物伤害归因为其主人（区分 PvP/PvE）
+  include-tamed-pets: true
+
+# ------------------------------------------------------------------------------
+# 高空断电防摔死保护
+# ------------------------------------------------------------------------------
+fall-protection:
+  enabled: true
+  # 免摔保护最大持续有效期（秒）
+  duration-seconds: 15
+  # 落地后保留保护的宽限 Tick 数（确保落地瞬间免伤后再清除）
+  ground-grace-ticks: 6
+  # 空中断电时额外赋予的短暂缓降效果时长（秒，0 表示不给缓降）
+  slow-falling-seconds: 3
+
+# ------------------------------------------------------------------------------
+# 能量条视觉反馈与低能量预警
+# ------------------------------------------------------------------------------
+display:
+  # 新玩家默认展示模式：BOSS_BAR | ACTION_BAR | NONE
+  default-mode: "BOSS_BAR"
+  # true：仅离地飞行时展示能量条；false：开启飞行模式后即持续展示
+  show-only-when-flying: false
+  # BossBar 变黄（低能量）与变红（危急）百分比阈值
+  low-threshold-percent: 20
+  critical-threshold-percent: 10
+  # 剩余能量秒数跨越以下阈值时触发音效与聊天警告（不重复刷屏）
+  low-warning-thresholds:
+    - 30
+    - 10
+    - 5
+  # 无限能量在 PAPI 与界面中的展示文案
+  infinite-text: "无限"
+  boss-bar:
+    overlay: "PROGRESS"
+    colors:
+      normal: "BLUE"
+      low: "YELLOW"
+      critical: "RED"
+      free: "GREEN"
+      infinite: "PURPLE"
+    format: "<aqua>✈ 飞行能量 <white>{formatted}</white> <dark_gray>(<gray>日:{daily}</gray> <gold>+{extra}</gold><dark_gray>)"
+    free-format: "<green>✦ 免费领地飞行 <dark_gray>| <gray>{zone} <dark_gray>| <white>{formatted}</white>"
+    infinite-format: "<light_purple>∞ 无限飞行能量"
+  action-bar:
+    format: "<aqua>✈ 飞行能量 <white>{formatted}</white> <dark_gray>(<gray>{percent}%</gray><dark_gray>)"
+    free-format: "<green>✦ 免费领地飞行 <dark_gray>| <gray>{zone}"
+    infinite-format: "<light_purple>∞ 无限飞行能量"
+
+# ------------------------------------------------------------------------------
+# 音效与粒子效果（音效留空即静音）
+# ------------------------------------------------------------------------------
+effects:
+  sounds:
+    enabled: true
+    takeoff:
+      sound: "entity.ender_dragon.flap"
+      volume: 0.5
+      pitch: 1.4
+    land:
+      sound: "entity.phantom.flap"
+      volume: 0.5
+      pitch: 1.0
+    low-warning:
+      sound: "block.note_block.pling"
+      volume: 0.8
+      pitch: 0.7
+    depleted:
+      sound: "entity.item.break"
+      volume: 0.9
+      pitch: 0.8
+    charge:
+      sound: "entity.player.levelup"
+      volume: 0.7
+      pitch: 1.4
+    buy:
+      sound: "entity.experience_orb.pickup"
+      volume: 0.8
+      pitch: 1.2
+    combat-cancel:
+      sound: "entity.shield.break"
+      volume: 0.9
+      pitch: 0.9
+  particles:
+    enabled: true
+    takeoff: "CLOUD"
+    charge: "END_ROD"
+
+# ------------------------------------------------------------------------------
+# 物品充能配置（features.item-charge: true 时生效）
+# 支持原版材质（material）、自定义模型数据（custom-model-data）与 CraftEngine 物品（craftengine-id）
+# ------------------------------------------------------------------------------
+item-charge:
+  # 是否允许手持充能道具直接右键充能
+  allow-right-click: true
+  # true：自定义物品可直接右键，原版材质需潜行+右键防止普通建材误触；false：所有充能物品均可直接右键
+  right-click-only-custom-or-sneak: true
+  items:
+    flight_crystal:
+      craftengine-id: "pt:flight_crystal"
+      energy: 300
+      name: "<aqua>飞行能量水晶"
+    phantom_membrane:
+      material: "PHANTOM_MEMBRANE"
+      energy: 60
+      name: "<light_purple>幻翼膜"
+    blaze_powder:
+      material: "BLAZE_POWDER"
+      energy: 30
+      name: "<gold>烈焰粉"
+    nether_star:
+      material: "NETHER_STAR"
+      energy: 600
+      name: "<yellow>下界之星"
+
+# ------------------------------------------------------------------------------
+# Vault 金币购能配置（features.vault-buy: true 时生效）
+# ------------------------------------------------------------------------------
+vault-buy:
+  # 每点飞行能量（1 秒）售价
+  price-per-energy: 10.0
+  # 单次最小/最大购买数量
+  min-amount: 10
+  max-amount: 3600
+  # 当 Vault 未提供格式化符号时的货币后缀
+  currency-symbol: "金币"
+
+# ------------------------------------------------------------------------------
+# 持久化定时刷盘配置
+# ------------------------------------------------------------------------------
+persistence:
+  # 在线玩家脏数据周期性批量异步落盘间隔（秒）
+  flush-interval-seconds: 30
+
+# ------------------------------------------------------------------------------
+# 模块自包含提示消息（MiniMessage，设为 "" 可静默禁用单条提示）
+# ------------------------------------------------------------------------------
+messages:
+  state-on: "<green>开启"
+  state-off: "<red>关闭"
+  toggle-on: "<green>已开启飞行模式！当前剩余能量：<aqua>{0}</aqua>"
+  toggle-on-free: "<green>已开启飞行模式！当前位于免费飞行区 <aqua>{0}</aqua>（不消耗能量）。"
+  toggle-off: "<yellow>已关闭飞行模式。"
+  toggle-other: "<gray>已将玩家 <white>{0}</white> 的飞行状态切换为：{1}"
+  toggle-other-remote: "<gray>已向远端服务器 <aqua>{1}</aqua> 的玩家 <white>{0}</white> 发送切换飞行指令。"
+  toggle-by-other: "<gray>管理员 <white>{0}</white> 已将你的飞行状态切换为：{1}"
+  gamemode-not-applicable: "<yellow>当前游戏模式（创造/旁观）自带原版飞行，无需开启飞行能量模式。"
+  no-energy-to-enable: "<red>你的飞行能量已耗尽！请等待重置/恢复，或使用 <yellow>/flight charge</yellow> / <yellow>/flight buy</yellow> 补充能量。"
+  no-energy-other: "<red>玩家 <white>{0}</white> 当前没有可用飞行能量，无法开启飞行。"
+  energy-depleted: "<red>飞行能量已耗尽，已自动关闭飞行并为你开启落地免摔保护！"
+  low-energy-warning: "<yellow>⚠ 飞行能量不足！剩余约 <red>{0}</red> 秒，请及时着陆或补充能量。"
+  daily-reset: "<green>每日飞行能量额度已重置为 <aqua>{0}</aqua>！"
+  world-disabled: "<red>世界 <white>{0}</white> 禁止使用飞行能量。"
+  world-disabled-other: "<red>玩家 <white>{1}</white> 所在世界 <white>{0}</white> 禁止飞行。"
+  dominion-enter: "<green>✦ 已进入领地 <aqua>{0}</aqua>，飞行不再消耗能量。"
+  dominion-leave: "<gray>已离开免费飞行领地，恢复正常能量消耗。"
+  dominion-leave-depleted: "<yellow>已离开免费飞行领地且当前无剩余飞行能量，已安全关闭飞行！"
+  combat-cancelled-pvp: "<red>⚔ 受到玩家攻击，飞行已强制中断！（<yellow>{0}</yellow> 秒内无法重新飞行）"
+  combat-cancelled-pve: "<red>⚔ 受到怪物攻击，飞行已强制中断！（<yellow>{0}</yellow> 秒内无法重新飞行）"
+  combat-cooldown: "<red>战斗受击冷却中，请在 <yellow>{0}</yellow> 秒后再开启飞行。"
+  bar-changed: "<green>已将个人飞行能量条展示模式切换为：<aqua>{0}</aqua>"
+  bar-invalid: "<red>无效的展示模式，可选值：<yellow>bossbar / actionbar / none</yellow>。"
+  charge-empty: "<red>请先在主手持有一件可充能的物品。"
+  charge-not-supported: "<red>你主手持有的物品无法用于飞行能量充能。"
+  charge-creative-denied: "<red>创造或旁观模式下无法使用物品充能。"
+  charge-inventory-open: "<red>请先关闭当前容器界面后再使用物品充能。"
+  loading-data: "<yellow>正在加载你的飞行能量数据，请稍后再试。"
+  extra-capacity-full: "<yellow>你的额外飞行能量池已达上限（<white>{0}</white>），无法继续补充。"
+  charge-insufficient-room: "<yellow>额外能量池剩余空间不足（仅剩 <white>{0}</white>，单件需 <white>{1}</white>），为防浪费已取消充能。"
+  charge-success: "<green>成功消耗 <yellow>{0}x</yellow> {1}，补充 <aqua>{2}</aqua> 点额外能量！（额外池：<gold>{3}</gold> | 总可用：<aqua>{4}</aqua>）"
+  vault-unavailable: "<red>服务器未安装 Vault 或未启用经济插件，暂不支持金币购买飞行能量。"
+  buy-invalid-range: "<red>单次购买数量必须在 <yellow>{0}</yellow> 至 <yellow>{1}</yellow> 之间。"
+  buy-exceeds-capacity: "<yellow>购买数量超出额外能量池剩余容量，当前最多还可购买 <aqua>{0}</aqua> 点。"
+  buy-insufficient-funds: "<red>你的余额不足，本次购买需要 <gold>{0}</gold>。"
+  buy-failed: "<red>经济扣款失败，未扣除任何费用或发放能量：<gray>{0}</gray>"
+  buy-success: "<green>花费 <gold>{1}</gold> 成功购买 <aqua>{0}</aqua> 点额外飞行能量！（额外池：<gold>{2}</gold> | 总可用：<aqua>{3}</aqua>）"
+  admin-invalid-pool: "<red>无效的能量池参数，可选值：<yellow>extra / daily</yellow>。"
+  admin-give-success: "<green>已给予玩家 <white>{0}</white> <aqua>{1}</aqua> <yellow>{2}</yellow> 点飞行能量（当前：<white>{3}</white>）。"
+  admin-take-success: "<yellow>已扣除玩家 <white>{0}</white> <aqua>{1}</aqua> <yellow>{2}</yellow> 点飞行能量（当前：<white>{3}</white>）。"
+  admin-set-success: "<green>已将玩家 <white>{0}</white> 的 <aqua>{1}</aqua> 设为 <yellow>{3}</yellow> 点飞行能量。"
+  admin-give-target: "<green>管理员 <white>{0}</white> 向你的 <aqua>{1}</aqua> 发放了 <yellow>{2}</yellow> 点飞行能量（当前：<white>{3}</white>）。"
+  admin-take-target: "<yellow>管理员 <white>{0}</white> 从你的 <aqua>{1}</aqua> 扣除了 <yellow>{2}</yellow> 点飞行能量（当前：<white>{3}</white>）。"
+  admin-set-target: "<green>管理员 <white>{0}</white> 已将你的 <aqua>{1}</aqua> 设为 <yellow>{3}</yellow> 点飞行能量。"
+  admin-reset-success: "<green>已重置玩家 <white>{0}</white> 的每日飞行能量额度为 <aqua>{1}</aqua>。"
+  admin-remote-sent: "<gray>已向远端服务器 <aqua>{1}</aqua> 的玩家 <white>{0}</white> 发送能量管理指令。"
+  status-header: "<dark_gray>========== <gradient:#38BDF8:#818CF8><bold>飞行能量状态：{0}</bold></gradient> <dark_gray>=========="
+  status-group: "<gray>权限组：<aqua>{0}</aqua> <dark_gray>| <gray>状态：<white>{1}</white> <dark_gray>| <gray>能量条：<yellow>{2}</yellow>"
+  status-energy: "<gray>可用总计：<green>{0}</green> <dark_gray>(<gray>每日：<white>{1}/{2}</white> <dark_gray>| <gray>额外：<gold>{3}/{4}</gold><dark_gray>)"
+  status-flown: "<gray>累计飞行时长：<aqua>{0}</aqua>"
+  help-header: "<dark_gray>========== <gradient:#38BDF8:#818CF8><bold>YEss 飞行能量帮助</bold></gradient> <dark_gray>=========="
+  help-line: "<gray>• <aqua>{0}</aqua> <dark_gray>- <white>{1}</white>"

@@ -46,7 +46,7 @@ cross-server:
 ### 多服共享 MySQL 推荐配置
 
 > [!IMPORTANT]
-> 多服集群部署时，**所有子服必须连接到同一个 MySQL 数据库并使用完全一致的 `storage.table-prefix`**，否则跨服传送票据（`pending_teleports`）、玩家档案、家园、地标、世界上次位置/出生点/首次访问记录、礼包防重领、处罚记录与小队数据将无法互通！
+> 多服集群部署时，**所有子服必须连接到同一个 MySQL 数据库并使用完全一致的 `storage.table-prefix`**，否则跨服传送票据（`pending_teleports`）、玩家档案、家园、地标、世界上次位置/出生点/首次访问记录、飞行能量、礼包防重领、处罚记录与小队数据将无法互通！
 
 ```yaml
 storage:
@@ -71,7 +71,7 @@ YEss 遵循「**核心最小建表 + 模块按需建表**」原则：
 - **核心 3 张表**在插件启动时由 `StorageManager#initCoreSchema()` 幂等创建。
 - **模块独立表**仅在对应模块首次启用时通过 YLib `SchemaMigration`（命名空间 `yess:<模块ID>`）自动创建，并登记版本号至 `{prefix}schema_migrations`（写入版本号采用 MySQL `INSERT IGNORE INTO` / SQLite `INSERT OR IGNORE INTO`，保障多服同时首次启动连共享 MySQL 零主键冲突）。**未启用的模块不会创建任何表。**
 
-### 全部数据表清单（共 18 张表：3 核心 + 2 框架/总线 + 13 模块独立表，`{prefix}` 默认为 `yess_`）
+### 全部数据表清单（共 19 张表：3 核心 + 2 框架/总线 + 14 模块独立表，`{prefix}` 默认为 `yess_`）
 
 | 表名 | 所属层/模块 | 建表时机 | 主键与主要字段说明 |
 | :--- | :--- | :--- | :--- |
@@ -89,6 +89,7 @@ YEss 遵循「**核心最小建表 + 模块按需建表**」原则：
 | `{prefix}world_visits` | `world` | `world` 首次启用 | `(player_uuid, server, world)` 复合 PK，`first_enter_at`；索引 `(player_uuid)`（原子 `INSERT [OR] IGNORE` 跨服去重 `on-first-enter`） |
 | `{prefix}kits` | `kit` | `kit` 首次启用 | `kit_name` PK，`display_name`, `permission`, `cooldown_seconds`, `max_claims`, `first_join`, `items_blob`, `updated_at` |
 | `{prefix}kit_claims` | `kit` | `kit` 首次启用 | `(player_uuid, kit_name)` 复合 PK，`claim_count`, `last_claimed_at`；索引 `(kit_name)` |
+| `{prefix}flight_energy` | `flight` | `flight` 首次启用 | `player_uuid` PK，`daily_energy`, `extra_energy`, `last_reset_day`, `fly_enabled`, `bar_mode`, `total_flown_seconds`, `updated_at` |
 | `{prefix}ignores` | `private-message` | `private-message` 首次启用 | `(player_uuid, target_uuid)` 复合 PK，`created_at` |
 | `{prefix}teams` | `team` | `team` 首次启用 | `team_id` PK，`name` (UNIQUE), `leader_uuid`, `friendly_fire`, `created_at` |
 | `{prefix}team_members` | `team` | `team` 首次启用 | `(team_id, player_uuid)` 复合 PK，`player_uuid` (UNIQUE), `role`, `joined_at` |
@@ -297,7 +298,7 @@ sequenceDiagram
 
     P->>S1: 发起跨服传送 (如 /home base、/world zy 或 /tpa Bob)
     Note over S1: 1. 在实体线程执行读条预热<br/>每秒刷新倒计时(ACTION_BAR/TITLE/SUBTITLE/CHAT/NONE)+warmup-tick 音<br/>检测移动(>0.25格)与受伤取消(+cancelled 音)
-    Note over S1: 2. 触发 PreTeleportHook<br/>(供 teleport 记录 /back，供 world 保存离开前坐标)
+    Note over S1: 2. 触发 PreTeleportHook<br/>(供 teleport 记录 /back，world 保存离开前坐标，flight 切服前即时落盘同步)
     S1->>DB: 3. 异步写入 pending_teleports 落地票据 (TTL 30s)
     S1->>Proxy: 4. 发送 BungeeCord Connect(survival-2)
     Proxy->>S2: 5. 玩家连接切入 survival-2
@@ -333,6 +334,7 @@ sequenceDiagram
 | `mod:player-info` | `player-info` | `whois_request`、`whois_response` | 跨服实时 `/whois` 状态查询 |
 | `mod:kit` | `kit` | `kits_reload` | 礼包定义编辑后广播全网重载缓存 |
 | `mod:afk` | `afk` | `afk_state` | 玩家挂机状态跨服同步 |
+| `mod:flight` | `flight` | `energy_sync`、`force_toggle`、`admin_modify` | 双池飞行能量实时同步（带 `updatedAt` 单调防回滚与 15s 先达缓冲）、管理员跨服切换飞行及远端在线玩家按真实权限组执行管理增删设重置 |
 | `mod:chat` | `chat` | `chat`、`mention`、`clear_chat` | 跨服公屏、跨服 `@提及` 与全局清屏 |
 | `mod:private-message` | `private-message` | `pm_send`、`pm_result`、`pm_spy`、`sync_state` | 跨服私聊、送达回执、跨服监控与屏蔽/拒收同步 |
 | `mod:announcement` | `announcement` | `broadcast`、`announce_send`、`toggle_sync` | 跨服广播、手动跨服公告与个人接收开关同步 |

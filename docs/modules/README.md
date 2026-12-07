@@ -2,7 +2,7 @@
 
 > 返回总览：[README.md](../../README.md) | 架构与开发：[architecture.md](../architecture.md) | 存储与跨服：[storage-and-cross-server.md](../storage-and-cross-server.md)
 
-YEss v2.0.0 共提供 **19 个独立可选模块**，按 4 大功能域分组注册。**所有模块在默认配置中均为 `false`（关闭状态）**，关闭时零命令注册、零监听开销、零数据库建表、零 PAPI 污染。
+YEss v2.0.0 共提供 **20 个独立可选模块**，按 4 大功能域分组注册（传送组 6 个、实用工具组 6 个、社交通信组 4 个、管理与扩展组 4 个）。**所有模块在默认配置中均为 `false`（关闭状态）**，关闭时零命令注册、零监听开销、零数据库建表、零 PAPI 污染。
 
 ---
 
@@ -16,13 +16,13 @@ YEss v2.0.0 共提供 **19 个独立可选模块**，按 4 大功能域分组注
 - **方式二（手动编辑配置）**：
   在 `plugins/YEss/config.yml` 的 `modules:` 节点下将对应 `<模块ID>` 设为 `true`，执行 `/yess reload`。
 - **查看与热重载**：
-  - `/yess module list`：查看全部 19 个模块当前状态。
+  - `/yess module list`：查看全部 20 个模块当前状态。
   - `/yess module info <模块ID>`：查看该模块已注册的命令、配置文件路径与运行统计。
   - `/yess reload <模块ID>`：修改 `modules/<模块ID>.yml`（含 `features.*` 子开关）后实时生效。
 
 ---
 
-## 2. 全部 19 个模块能力总矩阵
+## 2. 全部 20 个模块能力总矩阵
 
 ### 第一组：传送与位置组（`TeleportModuleGroup`）
 
@@ -46,6 +46,7 @@ YEss v2.0.0 共提供 **19 个独立可选模块**，按 4 大功能域分组注
 | `player-info` | 玩家档案与在线列表 | — | `/seen` `/whois` `/list` `/playtime` | 只读核心 `{prefix}players` 与 `player_kv` | 全网在线分组 `/list`、跨服实时状态 `/whois` | 无（核心内置 `%yess_playtime*` / `%yess_online_*%`） | [player-info.md](player-info.md) |
 | `kit` | 跨服礼包系统 | — | `/kit`（别名 `/gift`） | `{prefix}kits`<br>`{prefix}kit_claims` | 数据库全网共享、事务原子防重领、编辑广播刷新 | `%yess_kit_cooldown_<name>%` | [kit.md](kit.md) |
 | `afk` | 挂机检测与状态 | — | `/afk` | 无 | 跨服挂机状态广播与缓存同步 | `%yess_afk%`<br>`%yess_afk_tag%` | [afk.md](afk.md) |
+| `flight` | 飞行能量系统 | 3 项 `features.*`（`fly-shortcut` 默认关） | `/flight`（`fe`, `flyenergy`）<br>可选 `/fly` | `{prefix}flight_energy` | 双池能量跨服同步（`updatedAt` 防回滚 + 15s 缓冲）、切服前即时落盘、跨服强制切换与远端管理修改转发 | `%yess_flight_energy%`<br>`%yess_flight_daily%`<br>`%yess_flight_extra%`<br>`%yess_flight_max%`<br>`%yess_flight_formatted%`<br>`%yess_flight_percent%`<br>`%yess_flight_status%` | [flight.md](flight.md) |
 
 ### 第三组：社交通信组（`SocialModuleGroup`）
 
@@ -76,10 +77,10 @@ YEss 的「默认全关闭 + 模块级隔离 + 复合模块子开关」专为已
 若你的服务器已安装上述专项插件，仅希望用 YEss 补齐**便携工作站、发光/夜视/实用便利、跨服礼包、跨服小队、木牌扩展、区域传送门与档案统计**，推荐配置如下：
 
 1. **`config.yml` 开启模块**：
-   - **保持关闭（避让专项插件）**：`spawn`、`home`、`warp`、`tpa`（由 HuskHomes 负责）、`chat`、`private-message`（由 CarbonChat 负责）、`afk`（由专业 AFK 插件负责）；若已使用 `Worlds` 独占 `/world` 命令可保持 `world: false`（或通过根目录 `commands.yml` 分流别名）。
+   - **保持关闭（避让专项插件）**：`spawn`、`home`、`warp`、`tpa`（由 HuskHomes 负责）、`chat`、`private-message`（由 CarbonChat 负责）、`afk`（由专业 AFK 插件负责）、`flight`（若继续保留 `SweetFlight` 则保持 `false`；若准备用 YEss `flight` 替代 `SweetFlight`，可卸载 `SweetFlight` 后开启 `flight` 并将 `modules/flight.yml` 的 `features.fly-shortcut` 设为 `true`）；若已使用 `Worlds` 独占 `/world` 命令可保持 `world: false`（或通过根目录 `commands.yml` 分流别名）。
    - **推荐开启**：`workbench`、`player-utility`、`player-info`、`kit`、`team`、`sign-ext`、`portal-region`、`world`（与 `Multiverse-Core` 无主命令冲突，适合补齐跨服世界传送、精准上次位置记忆、动作链与箱子 GUI）、`announcement`（按需）、`moderation`（按需）。
 2. **关键复合模块子开关微调**：
-   - `modules/player-utility.yml`：将 `features.fly: false`（完全避让 `SweetFlight` 飞行权限与能量体系），其余 `/glow` `/nv` `/hat` `/heal` `/feed` `/repair` 等保留 `true`。
+   - `modules/player-utility.yml`：将 `features.fly: false`（完全避让 `SweetFlight` 或 YEss `flight` 飞行能量体系，避免两套 `/fly` 抢占状态），其余 `/glow` `/nv` `/hat` `/heal` `/feed` `/repair` 等保留 `true`。
    - `modules/workbench.yml`：若 `OpenInv` 已接管 `/ec` 查看他人末影箱，可将 `features.enderchest: false`（或保留 `features.enderchest: true` 并设 `enderchest.others-mode: OPEN_FOR_TARGET`），同时畅享 `/craft` `/anvil` `/smithing` `/trash` 与手持潜影盒直开。
    - `modules/teleport.yml`（如只需 `/rtp` 或 `/top`）：将 `features.tp` / `tphere` / `tppos` / `back` 设为 `false`，仅开启 `features.rtp: true`、`features.top: true`。
    - `modules/moderation.yml`（如开启管理模块）：`features.inventory-inspect` 默认已为 `false`（天然避让 `OpenInv`）；若已有专业封禁插件（如 LiteBans），将 `features.punishments: false`、`features.mute: false`，仅保留 `freeze`、`vanish`、`staff-chat`、`gm` 等轻量巡查功能。
@@ -90,7 +91,7 @@ YEss 的「默认全关闭 + 模块级隔离 + 复合模块子开关」专为已
 无需堆叠十几个重型插件，仅安装 **YEss + LuckPerms + PlaceholderAPI** 即可开箱构建完整生存/多服生态：
 
 - **传送体系**：开启 `spawn`、`home`、`warp`、`tpa`、`teleport`、`world`。
-- **基础生存与运营**：开启 `workbench`、`player-utility`、`player-info`、`kit`、`afk`、`sign-ext`、`portal-region`。
+- **基础生存与运营**：开启 `workbench`、`player-utility`、`player-info`、`kit`、`afk`、`flight`（推荐同时在 `modules/player-utility.yml` 设 `features.fly: false` 并在 `modules/flight.yml` 设 `features.fly-shortcut: true` 由飞行能量模块统一接管 `/fly`）、`sign-ext`、`portal-region`。
 - **社交与管理**：开启 `chat`、`private-message`、`announcement`、`team`、`nick`、`moderation`。
 
 ### 场景 C：大厅服（Lobby）极简配置
@@ -103,7 +104,7 @@ YEss 的「默认全关闭 + 模块级隔离 + 复合模块子开关」专为已
 
 ---
 
-## 4. 全量 PlaceholderAPI 变量速查（共 29 个：8 核心 + 21 模块）
+## 4. 全量 PlaceholderAPI 变量速查（共 36 个：8 核心 + 28 模块）
 
 | 占位符 | 注册来源 | 生效条件 | 返回值示例 |
 | :--- | :--- | :--- | :--- |
@@ -111,7 +112,7 @@ YEss 的「默认全关闭 + 模块级隔离 + 复合模块子开关」专为已
 | `%yess_online_network%` | 核心基座 | 始终生效 | `42` |
 | `%yess_online_local%` | 核心基座 | 始终生效 | `18` |
 | `%yess_modules_enabled%` | 核心基座 | 始终生效 | `6` |
-| `%yess_modules_total%` | 核心基座 | 始终生效 | `19` |
+| `%yess_modules_total%` | 核心基座 | 始终生效 | `20` |
 | `%yess_playtime%` | 核心基座 | 始终生效 | `54320` |
 | `%yess_playtime_formatted%` | 核心基座 | 始终生效 | `15h 5m` |
 | `%yess_player_server%` | 核心基座 | 始终生效 | `survival-1` |
@@ -128,6 +129,13 @@ YEss 的「默认全关闭 + 模块级隔离 + 复合模块子开关」专为已
 | `%yess_kit_cooldown_<name>%` | `kit` | `kit` 启用 | 剩余冷却秒数或 `0` |
 | `%yess_afk%` | `afk` | `afk` 启用 | `true` / `false` |
 | `%yess_afk_tag%` | `afk` | `afk` 启用 | `[AFK]` 或空串 |
+| `%yess_flight_energy%` | `flight` | `flight` 启用 | `900` 或 `无限`（剩余总能量秒数） |
+| `%yess_flight_daily%` | `flight` | `flight` 启用 | `300` 或 `无限`（每日基础池余量） |
+| `%yess_flight_extra%` | `flight` | `flight` 启用 | `600`（永久额外储存池余量） |
+| `%yess_flight_max%` | `flight` | `flight` 启用 | `3600` 或 `无限`（当前权限组每日上限） |
+| `%yess_flight_formatted%` | `flight` | `flight` 启用 | `29分45秒` / `1小时5分` / `无限` |
+| `%yess_flight_percent%` | `flight` | `flight` 启用 | `85` / `100`（占基础上限百分比 `0~100`） |
+| `%yess_flight_status%` | `flight` | `flight` 启用 | `on` / `off` / `free` / `infinite` |
 | `%yess_msg_toggle%` | `private-message` | `private-message` 启用 | `on` / `off` |
 | `%yess_announce_enabled%` | `announcement` | `announcement` 且 `scheduler.enabled=true` | `on` / `off` |
 | `%yess_team_name%` | `team` | `team` 启用 | 小队名或配置缺省值 |

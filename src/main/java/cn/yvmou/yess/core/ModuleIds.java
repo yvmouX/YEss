@@ -5,7 +5,7 @@ import org.jetbrains.annotations.NotNull;
 import java.util.List;
 
 /**
- * YEss 全部 19 个官方模块的规范 ID 常量与有序注册清单。
+ * YEss 全部 20 个官方模块的规范 ID 常量与有序注册清单。
  */
 public final class ModuleIds {
 
@@ -23,6 +23,7 @@ public final class ModuleIds {
     public static final String PLAYER_INFO = "player-info";
     public static final String KIT = "kit";
     public static final String AFK = "afk";
+    public static final String FLIGHT = "flight";
 
     // ===== 社交通信组 (SocialModuleGroup) =====
     public static final String CHAT = "chat";
@@ -37,11 +38,11 @@ public final class ModuleIds {
     public static final String MODERATION = "moderation";
 
     /**
-     * 全部 19 个官方模块 ID（有序不可变列表）。
+     * 全部 20 个官方模块 ID（有序不可变列表）。
      */
     public static final List<String> ALL = List.of(
             SPAWN, HOME, WARP, TPA, TELEPORT, WORLD,
-            WORKBENCH, PLAYER_UTILITY, PLAYER_INFO, KIT, AFK,
+            WORKBENCH, PLAYER_UTILITY, PLAYER_INFO, KIT, AFK, FLIGHT,
             CHAT, PRIVATE_MESSAGE, ANNOUNCEMENT, TEAM,
             NICK, SIGN_EXT, PORTAL_REGION, MODERATION
     );

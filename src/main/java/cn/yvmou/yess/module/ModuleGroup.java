@@ -5,7 +5,7 @@ import cn.yvmou.yess.YEssPlugin;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * YEss 模块组注册器契约，用于将 19 个官方模块按功能域解耦为 4 个零冲突并行开发组。
+ * YEss 模块组注册器契约，用于将 20 个官方模块按功能域解耦为 4 个零冲突并行开发组。
  */
 public interface ModuleGroup {
 

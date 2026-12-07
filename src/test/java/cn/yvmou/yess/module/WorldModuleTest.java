@@ -942,16 +942,16 @@ class WorldModuleTest {
     }
 
     // =========================================================================
-    // 10. 全部 19 个官方模块同时启停零命令冲突校验
+    // 10. 全部 20 个官方模块同时启停零命令冲突校验
     // =========================================================================
 
     @Test
-    void allNineteenModulesEnableSimultaneouslyWithZeroCommandConflicts() {
-        assertEquals(19, ModuleIds.ALL.size());
+    void allTwentyModulesEnableSimultaneouslyWithZeroCommandConflicts() {
+        assertEquals(20, ModuleIds.ALL.size());
         for (String id : ModuleIds.ALL) {
             assertTrue(plugin.enableModuleAndSave(id), "Should enable module without conflict: " + id);
         }
-        assertEquals(19, plugin.moduleManager().getEnabledModules().size());
+        assertEquals(20, plugin.moduleManager().getEnabledModules().size());
         assertTrue(plugin.ylib().getCommandManager().isRegistered("world"));
         assertTrue(plugin.ylib().getCommandManager().isRegistered("worlds"));
 

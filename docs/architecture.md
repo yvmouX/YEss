@@ -8,7 +8,7 @@
 
 ## 1. 整体分层架构
 
-YEss 采用「**YLib 基础设施层 → YEss 核心基座层 → 4 大功能域模块组（19 个独立模块）**」的三层解耦架构：
+YEss 采用「**YLib 基础设施层 → YEss 核心基座层 → 4 大功能域模块组（20 个独立模块）**」的三层解耦架构：
 
 ```mermaid
 flowchart TD
@@ -31,9 +31,9 @@ flowchart TD
         MAINCMD["YEssMainCommand (/yess)\n核心管理与运行时模块启停"]
     end
 
-    subgraph Modules["4 大模块组 · 19 个官方模块 (默认全部 false)"]
+    subgraph Modules["4 大模块组 · 20 个官方模块 (默认全部 false)"]
         G1["TeleportModuleGroup\nspawn · home · warp · tpa · teleport · world"]
-        G2["UtilityModuleGroup\nworkbench · player-utility · player-info · kit · afk"]
+        G2["UtilityModuleGroup\nworkbench · player-utility · player-info · kit · afk · flight"]
         G3["SocialModuleGroup\nchat · private-message · announcement · team"]
         G4["AdminModuleGroup\nnick · sign-ext · portal-region · moderation"]
     end
@@ -54,7 +54,7 @@ flowchart TD
 4. 构造并启动 `CrossServerBus` 与 `CrossServerService`（启用跨服时同步注册 `BungeeCord` 代理出站通道）。
 5. 启动 `PlayerProfileService`、`NetworkPlayerTracker`、`CrossServerTeleportService` 并注册核心事件监听。
 6. 初始化内部 `PlaceholderRegistry` 并注册 8 个核心占位符；检测到 `PlaceholderAPI` 已安装时注册持久化扩展 `YEssPapiExpansion`（`identifier = "yess"`，`persist() = true`）。
-7. 创建 `ModuleManager`（**强制 `defaultEnabled = false`**），按序装载 `TeleportModuleGroup`、`UtilityModuleGroup`、`SocialModuleGroup`、`AdminModuleGroup` 共 19 个模块，再调用 `moduleManager.applyConfig(coreConfig.modules())` 仅激活显式配置为 `true` 的模块。
+7. 创建 `ModuleManager`（**强制 `defaultEnabled = false`**），按序装载 `TeleportModuleGroup`（6 个）、`UtilityModuleGroup`（6 个）、`SocialModuleGroup`（4 个）、`AdminModuleGroup`（4 个）共 20 个模块，再调用 `moduleManager.applyConfig(coreConfig.modules())` 仅激活显式配置为 `true` 的模块。
 8. 注册 `/yess` 核心管理命令树。
 
 `YEssPlugin#onDisable()` 按**严格逆序**清理：注销 PAPI 扩展 → `moduleManager.disableAll()`（逆序停用全部已启用模块并回收资源）→ 注销全部命令 → 关闭传送服务/在线追踪/档案服务（同步刷盘剩余游玩时长）→ 关闭跨服总线 → 取消残余调度任务 → 关闭数据库连接 → `YLib.shutdown()`。
@@ -115,7 +115,7 @@ YEss 依托 YLib 的 `ModuleContext` 与 `CommandManager` 动态注销能力，�
 
 ### 复合模块的子功能动态热切换
 
-对于包含 `features.*` 子开关的复合模块（`teleport`、`workbench`、`player-utility`、`announcement`、`sign-ext`、`moderation`），修改 `modules/<id>.yml` 中的任意 `features.<subfeature>` 后，直接执行 `/yess reload <id>` 即可**实时注册新开启的子命令/监听/变量，并立即注销已关闭的子命令/监听/变量**，无需重启服务器。
+对于包含 `features.*` 子开关的复合模块（`teleport`、`workbench`、`player-utility`、`flight`、`announcement`、`sign-ext`、`moderation`），修改 `modules/<id>.yml` 中的任意 `features.<subfeature>` 后，直接执行 `/yess reload <id>` 即可**实时注册新开启的子命令/监听/变量，并立即注销已关闭的子命令/监听/变量**，无需重启服务器。
 
 ### 原位写回 `config.yml`
 
@@ -128,7 +128,7 @@ YEss 依托 YLib 的 `ModuleContext` 与 `CommandManager` 动态注销能力，�
 
 ## 4. Paper / Folia / Canvas 区域多线程安全模型
 
-Folia 与 Canvas 将世界按独立区块区域（Region）拆分到不同线程池并行执行，直接跨区域操作实体或方块会触发线程断言崩溃。YEss 从核心基座到 19 个模块均遵守以下线程安全铁律：
+Folia 与 Canvas 将世界按独立区块区域（Region）拆分到不同线程池并行执行，直接跨区域操作实体或方块会触发线程断言崩溃。YEss 从核心基座到 20 个模块均遵守以下线程安全铁律：
 
 | 线程上下文 | 调度 API | 允许的操作 |
 | :--- | :--- | :--- |
@@ -172,12 +172,12 @@ Folia 与 Canvas 将世界按独立区块区域（Region）拆分到不同线程
 | `%yess_online_network%` | 全网跨服实时在线玩家总数（单服模式下等于本服在线数） | `42` |
 | `%yess_online_local%` | 本服在线玩家数 | `18` |
 | `%yess_modules_enabled%` | 当前已启用的模块数量 | `6` |
-| `%yess_modules_total%` | 已注册的模块总数（官方默认 `19`） | `19` |
+| `%yess_modules_total%` | 已注册的模块总数（官方默认 `20`） | `20` |
 | `%yess_playtime%` | 玩家累计游玩总秒数（含当前在线未落库的实时增量） | `54320` |
 | `%yess_playtime_formatted%` | 格式化后的累计游玩时长（`Xd Xh Xm` 或 `Xs`） | `15h 5m` |
 | `%yess_player_server%` | 玩家当前所在节点 `server-id`（离线时为空字符串） | `survival-1` |
 
-> 各功能模块注册的专属占位符（如 `%yess_home_count%`、`%yess_tptoggle%`、`%yess_world_alias%`、`%yess_glow_status%`、`%yess_kit_cooldown_<name>%`、`%yess_afk%`、`%yess_team_name%`、`%yess_nick%`、`%yess_vanish%` 等）仅在对应模块（及子开关）启用时生效，停用后立即注销。全量 29 个变量（8 核心 + 21 模块）清单见 [模块总索引](modules/README.md)。
+> 各功能模块注册的专属占位符（如 `%yess_home_count%`、`%yess_tptoggle%`、`%yess_world_alias%`、`%yess_glow_status%`、`%yess_kit_cooldown_<name>%`、`%yess_afk%`、`%yess_flight_energy%`、`%yess_team_name%`、`%yess_nick%`、`%yess_vanish%` 等）仅在对应模块（及子开关）启用时生效，停用后立即注销。全量 36 个变量（8 核心 + 28 模块）清单见 [模块总索引](modules/README.md)。
 
 ### 核心通用传送管线配置（`config.yml` → `teleport`）
 
