@@ -109,7 +109,7 @@ final class WorldRulesListener implements Listener {
             return;
         }
         Player player = event.getPlayer();
-        if (module.isCrossServerLanding(player.getUniqueId())) {
+        if (module.isJoinRedirecting(player.getUniqueId())) {
             return;
         }
         String targetWorld = to.getWorld().getName();
@@ -131,8 +131,8 @@ final class WorldRulesListener implements Listener {
         }
         Player player = event.getPlayer();
         module.updateLocalPlayerWorld(player.getUniqueId(), to.getWorld().getName());
-        // 跨服落地迁移期间不把目标服临时登录大厅坐标覆盖为玩家在该默认世界的历史位置
-        if (module.isCrossServerLanding(player.getUniqueId())) {
+        // 跨服落地或 spawn 首登/入服回主城重定向期间，不把途经默认世界坐标覆盖为玩家在该世界的历史位置
+        if (module.isJoinRedirecting(player.getUniqueId())) {
             return;
         }
         module.recordDepartureLocation(player, from);
@@ -147,8 +147,9 @@ final class WorldRulesListener implements Listener {
             return;
         }
         module.updateLocalPlayerWorld(player.getUniqueId(), toWorld.getName());
-        if (module.isCrossServerLanding(player.getUniqueId())) {
-            module.handleWorldEnter(player, null, toWorld, true, true);
+        if (module.isJoinRedirecting(player.getUniqueId())) {
+            module.handleWorldEnter(player, null, toWorld,
+                    module.shouldRunActionsOnJoinRedirect(player.getUniqueId(), null), true);
             return;
         }
         if (fromWorld != null) {

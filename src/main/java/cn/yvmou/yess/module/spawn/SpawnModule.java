@@ -16,20 +16,29 @@ import cn.yvmou.yess.sync.NetworkPlayer;
 import cn.yvmou.yess.sync.TeleportOptions;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
+import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
+import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.plugin.EventExecutor;
+import org.bukkit.plugin.RegisteredServiceProvider;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.lang.reflect.Method;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 
 /**
@@ -49,12 +58,23 @@ public final class SpawnModule extends EssModule implements Listener {
 
     public static final String KV_FIRST_JOIN_DONE = "first_join_done";
 
+    private static final String ASYNC_SPAWN_EVENT_CLASS = "io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent";
+    private static final String LEGACY_SPAWN_EVENT_CLASS = "org.spigotmc.event.player.PlayerSpawnLocationEvent";
     private static final long RESPAWN_SKIP_TTL_NANOS = TimeUnit.SECONDS.toNanos(10L);
+    private static final long DIRECT_SPAWN_REDIRECT_TTL_NANOS = TimeUnit.SECONDS.toNanos(30L);
+
+    private record DirectSpawnRedirect(@NotNull String reason, boolean markFirstJoinDone, long createdAtNanos) {
+        boolean isExpired(long nowNanos) {
+            return (nowNanos - createdAtNanos) >= DIRECT_SPAWN_REDIRECT_TTL_NANOS;
+        }
+    }
 
     private SpawnRepository repository;
     private final Map<String, SpawnRecord> spawnCache = new ConcurrentHashMap<>();
     private final Map<UUID, Long> cooldownExpiresAt = new ConcurrentHashMap<>();
     private final Map<UUID, Long> skippedCrossServerRespawn = new ConcurrentHashMap<>();
+    private final Map<UUID, DirectSpawnRedirect> directSpawnRedirects = new ConcurrentHashMap<>();
+    private final Set<CrossServerTeleportService.JoinRedirectHandle> activeJoinRedirects = ConcurrentHashMap.newKeySet();
 
     public SpawnModule(@NotNull YEssPlugin plugin) {
         super(plugin, ModuleIds.SPAWN, "主城与重生点", "全局跨服主城或本服独立出生点（/setspawn、/spawn、首登/重生回城）");
@@ -71,10 +91,13 @@ public final class SpawnModule extends EssModule implements Listener {
         this.spawnCache.clear();
         this.cooldownExpiresAt.clear();
         this.skippedCrossServerRespawn.clear();
+        this.directSpawnRedirects.clear();
+        this.activeJoinRedirects.clear();
 
         refreshCacheAsync();
 
         context.registerListener(this);
+        registerSpawnLocationListener(context);
         onRespawn(EventPriority.HIGH, this::handlePlayerRespawn);
         onPostRespawn(EventPriority.NORMAL, this::handlePlayerPostRespawn);
         context.registerCommand(buildSetSpawnCommand());
@@ -91,6 +114,11 @@ public final class SpawnModule extends EssModule implements Listener {
 
     @Override
     protected void onModuleDisable() {
+        for (CrossServerTeleportService.JoinRedirectHandle handle : activeJoinRedirects) {
+            handle.finish(false);
+        }
+        activeJoinRedirects.clear();
+        directSpawnRedirects.clear();
         spawnCache.clear();
         cooldownExpiresAt.clear();
         skippedCrossServerRespawn.clear();
@@ -264,40 +292,470 @@ public final class SpawnModule extends EssModule implements Listener {
         });
     }
 
-    // ==================== 事件监听（首次入服 / 每次入服 / 死亡重生） ====================
+    // ==================== 事件监听（入服出生定位 / 首次入服 / 每次入服 / 死亡重生） ====================
 
-    @EventHandler(priority = EventPriority.MONITOR)
+    /**
+     * 动态注册登录出生定位事件（零额外编译依赖，模块停用自动注销零泄漏）：
+     * <ul>
+     *     <li>Canvas 26.x / Paper 1.21.9+：优先注册 {@code AsyncPlayerSpawnLocationEvent}（不在启动时注册已废弃的 Spigot 事件，避免 Paper 告警或提前创建 Player）。</li>
+     *     <li>Paper 1.21.4–1.21.8 / Spigot / MockBukkit：自动回退注册 {@link PlayerSpawnLocationEvent}。</li>
+     * </ul>
+     */
+    @SuppressWarnings("unchecked")
+    private void registerSpawnLocationListener(@NotNull ModuleContext context) {
+        Listener spawnLocationListener = new Listener() {
+        };
+        context.addCleanup(() -> HandlerList.unregisterAll(spawnLocationListener));
+
+        try {
+            Class<?> rawAsync = Class.forName(ASYNC_SPAWN_EVENT_CLASS);
+            if (Event.class.isAssignableFrom(rawAsync)) {
+                Class<? extends Event> asyncEventClass = (Class<? extends Event>) rawAsync;
+                Method getConnection = rawAsync.getMethod("getConnection");
+                Method getProfile = getConnection.getReturnType().getMethod("getProfile");
+                Method getId = getProfile.getReturnType().getMethod("getId");
+                Method isNewPlayer = rawAsync.getMethod("isNewPlayer");
+                Method setSpawnLocation = rawAsync.getMethod("setSpawnLocation", Location.class);
+
+                EventExecutor executor = (ignoredListener, event) -> {
+                    if (!isEnabled() || !rawAsync.isInstance(event)) {
+                        return;
+                    }
+                    try {
+                        Object conn = getConnection.invoke(event);
+                        if (conn == null) {
+                            return;
+                        }
+                        Object profile = getProfile.invoke(conn);
+                        if (profile == null) {
+                            return;
+                        }
+                        Object rawId = getId.invoke(profile);
+                        if (!(rawId instanceof UUID uuid)) {
+                            return;
+                        }
+                        boolean newPlayer = Boolean.TRUE.equals(isNewPlayer.invoke(event));
+                        handleAsyncSpawnLocation(uuid, newPlayer, target -> {
+                            try {
+                                setSpawnLocation.invoke(event, target);
+                            } catch (Throwable ex) {
+                                plugin().getLogger().log(Level.WARNING,
+                                        "[spawn] 反射设置 AsyncPlayerSpawnLocationEvent 出生点失败: " + uuid, ex);
+                            }
+                        });
+                    } catch (Throwable ex) {
+                        plugin().getLogger().log(Level.WARNING, "[spawn] 处理 AsyncPlayerSpawnLocationEvent 异常", ex);
+                    }
+                };
+                Bukkit.getPluginManager().registerEvent(
+                        asyncEventClass, spawnLocationListener, EventPriority.HIGH, executor, plugin(), false
+                );
+                return;
+            }
+        } catch (ClassNotFoundException ignored) {
+            // 非 Paper 1.21.9+ / Canvas 26.x，回退至标准 PlayerSpawnLocationEvent
+        } catch (Throwable ex) {
+            plugin().getLogger().log(Level.WARNING, "[spawn] 动态注册 AsyncPlayerSpawnLocationEvent 失败，回退至 PlayerSpawnLocationEvent", ex);
+        }
+
+        try {
+            Class<?> rawLegacy = Class.forName(LEGACY_SPAWN_EVENT_CLASS);
+            if (Event.class.isAssignableFrom(rawLegacy)) {
+                Class<? extends Event> legacyEventClass = (Class<? extends Event>) rawLegacy;
+                Method getPlayer = rawLegacy.getMethod("getPlayer");
+                Method setSpawnLocation = rawLegacy.getMethod("setSpawnLocation", Location.class);
+                EventExecutor syncExecutor = (ignoredListener, event) -> {
+                    if (!isEnabled() || !rawLegacy.isInstance(event)) {
+                        return;
+                    }
+                    try {
+                        Object rawPlayer = getPlayer.invoke(event);
+                        if (!(rawPlayer instanceof Player player)) {
+                            return;
+                        }
+                        handleSyncSpawnLocation(player, target -> {
+                            try {
+                                setSpawnLocation.invoke(event, target);
+                            } catch (Throwable ex) {
+                                plugin().getLogger().log(Level.WARNING,
+                                        "[spawn] 反射设置 PlayerSpawnLocationEvent 出生点失败: " + player.getUniqueId(), ex);
+                            }
+                        });
+                    } catch (Throwable ex) {
+                        plugin().getLogger().log(Level.WARNING, "[spawn] 处理 PlayerSpawnLocationEvent 异常", ex);
+                    }
+                };
+                Bukkit.getPluginManager().registerEvent(
+                        legacyEventClass, spawnLocationListener, EventPriority.HIGH, syncExecutor, plugin(), false
+                );
+            }
+        } catch (ClassNotFoundException ignored) {
+            // 服务端既无 AsyncPlayerSpawnLocationEvent 也无 PlayerSpawnLocationEvent，仅走 PlayerJoinEvent 延迟回主城路径
+        } catch (Throwable ex) {
+            plugin().getLogger().log(Level.WARNING, "[spawn] 注册 PlayerSpawnLocationEvent 失败，将仅走 PlayerJoinEvent 延迟回主城路径", ex);
+        }
+    }
+
+    /**
+     * 异步出生定位事件处理（Canvas 26.x / Paper 1.21.9+ 的 {@code AsyncPlayerSpawnLocationEvent} 路径）。
+     * <p>
+     * 严禁在异步线程访问区块或方块（{@code world.getBlockAt}），同服主城直接写入管理员通过 {@code /setspawn} 设定的精确坐标；
+     * 命中后登记至 {@code directSpawnRedirects}，随后 {@link #onPlayerJoin(PlayerJoinEvent)} 直接写入 {@code first_join_done} 并跳过二次传送。
+     * </p>
+     */
+    public void handleAsyncSpawnLocation(
+            @NotNull UUID uuid,
+            boolean isNewPlayer,
+            @NotNull Consumer<Location> applySpawnLocation
+    ) {
+        if (!isEnabled()) {
+            return;
+        }
+        boolean firstJoinEnabled = moduleConfig().getBoolean("first-join.enabled", true);
+        boolean everyJoinEnabled = moduleConfig().getBoolean("join.enabled", false);
+        if (!firstJoinEnabled && !everyJoinEnabled) {
+            return;
+        }
+        if (hasFreshDirectRedirect(uuid)) {
+            return;
+        }
+
+        try {
+            // 若玩家携带指向本服的跨服落地票据，绝不抢占跨服目标坐标
+            if (storage().hasPendingTeleport(uuid, serverId(), System.currentTimeMillis())) {
+                return;
+            }
+        } catch (Throwable ex) {
+            plugin().getLogger().log(Level.WARNING, "[spawn] 异步出生定位检查跨服票据失败，交由入服事件兜底: " + uuid, ex);
+            return;
+        }
+
+        String reason = null;
+        boolean markFirstJoinDone = false;
+        if (firstJoinEnabled && isNewPlayer) {
+            try {
+                boolean done = storage().getPlayerFlag(uuid, getId(), KV_FIRST_JOIN_DONE, false);
+                if (!done) {
+                    reason = "spawn:first-join";
+                    markFirstJoinDone = true;
+                } else if (everyJoinEnabled && !mayBypassJoinAsync(uuid)) {
+                    reason = "spawn:join";
+                }
+            } catch (Throwable ex) {
+                plugin().getLogger().log(Level.WARNING, "[spawn] 异步出生定位查询 first_join_done 失败，交由入服事件兜底: " + uuid, ex);
+                return;
+            }
+        } else if (everyJoinEnabled && !mayBypassJoinAsync(uuid)) {
+            reason = "spawn:join";
+        }
+
+        if (reason == null) {
+            return;
+        }
+
+        String spawnKey = activeSpawnKey();
+        SpawnRecord record = spawnCache.get(spawnKey);
+        if (record == null && repository != null) {
+            try {
+                Optional<SpawnRecord> loaded = repository.findByKey(spawnKey);
+                if (loaded.isPresent()) {
+                    record = loaded.get();
+                    spawnCache.put(record.spawnKey(), record);
+                }
+            } catch (Throwable ex) {
+                plugin().getLogger().log(Level.WARNING, "[spawn] 异步出生定位查询主城失败，交由入服事件兜底: " + spawnKey, ex);
+                return;
+            }
+        }
+        if (record == null) {
+            return;
+        }
+        ServerLocation dest = record.location();
+        if (!dest.isSameServer(serverId())) {
+            return;
+        }
+        Location bukkitLoc = dest.toBukkitLocation();
+        if (bukkitLoc == null) {
+            return;
+        }
+
+        applySpawnLocation.accept(bukkitLoc);
+        recordDirectSpawnRedirect(uuid, reason, markFirstJoinDone);
+    }
+
+    /**
+     * 同步出生定位事件处理（Paper 1.21.4–1.21.8 / Spigot / MockBukkit 的 {@code PlayerSpawnLocationEvent} 路径）。
+     */
+    private void handleSyncSpawnLocation(@NotNull Player player, @NotNull Consumer<Location> applySpawnLocation) {
+        if (!isEnabled()) {
+            return;
+        }
+        boolean firstJoinEnabled = moduleConfig().getBoolean("first-join.enabled", true);
+        boolean everyJoinEnabled = moduleConfig().getBoolean("join.enabled", false);
+        if (!firstJoinEnabled && !everyJoinEnabled) {
+            return;
+        }
+        UUID uuid = player.getUniqueId();
+        if (hasFreshDirectRedirect(uuid)) {
+            return;
+        }
+
+        // 仅在内存主城缓存就绪且同服时同步改写，避免阻塞主线程查询未命中缓存
+        String spawnKey = activeSpawnKey();
+        SpawnRecord cached = spawnCache.get(spawnKey);
+        if (cached == null || !cached.location().isSameServer(serverId())) {
+            return;
+        }
+        Location target = cached.location().toBukkitLocation();
+        if (target == null) {
+            return;
+        }
+
+        try {
+            if (crossServer().isEnabled()
+                    && storage().hasPendingTeleport(uuid, serverId(), System.currentTimeMillis())) {
+                return;
+            }
+        } catch (Throwable ex) {
+            plugin().getLogger().log(Level.WARNING, "[spawn] 出生定位检查跨服票据失败，交由入服事件兜底: " + uuid, ex);
+            return;
+        }
+
+        boolean bypassJoin = hasPermission(player, PERM_BYPASS_JOIN);
+        boolean localFirstJoin = !player.hasPlayedBefore();
+        String reason = null;
+        boolean markFirstJoinDone = false;
+
+        if (firstJoinEnabled && localFirstJoin) {
+            try {
+                boolean done = storage().getPlayerFlag(uuid, getId(), KV_FIRST_JOIN_DONE, false);
+                if (!done) {
+                    reason = "spawn:first-join";
+                    markFirstJoinDone = true;
+                } else if (everyJoinEnabled && !bypassJoin) {
+                    reason = "spawn:join";
+                }
+            } catch (Throwable ex) {
+                plugin().getLogger().log(Level.WARNING, "[spawn] 出生定位查询 first_join_done 失败，交由入服事件兜底: " + uuid, ex);
+                return;
+            }
+        } else if (everyJoinEnabled && !bypassJoin) {
+            reason = "spawn:join";
+        }
+
+        if (reason == null) {
+            return;
+        }
+
+        // 非 Folia 且位于主线程时，若开启 safe-location 则先校验同区块安全落点；若不安全则回退至 PlayerJoinEvent 统一告警
+        if (isSafeLocationEnabled() && !scheduler().isFolia() && Bukkit.isPrimaryThread()) {
+            Location safe = CrossServerTeleportService.findSafeLocationInChunk(target);
+            if (safe == null) {
+                return;
+            }
+            target = safe;
+        }
+
+        applySpawnLocation.accept(target);
+        recordDirectSpawnRedirect(uuid, reason, markFirstJoinDone);
+    }
+
+    /**
+     * 在异步出生定位阶段保守判定玩家是否可能拥有 {@code yess.spawn.bypass-join}（或 {@code yess.admin}）。
+     * 返回 {@code true} 时跳过异步改写，交由 {@link #onPlayerJoin(PlayerJoinEvent)} 精确鉴权（并由入服重定向窗口保护）。
+     */
+    private boolean mayBypassJoinAsync(@NotNull UUID uuid) {
+        try {
+            OfflinePlayer offline = Bukkit.getOfflinePlayer(uuid);
+            if (offline.isOp()) {
+                return true;
+            }
+            Boolean lpBypass = checkLuckPermsBypassJoin(uuid);
+            if (lpBypass != null) {
+                return lpBypass;
+            }
+            Boolean vaultBypass = checkVaultBypassJoin(offline);
+            if (vaultBypass != null) {
+                return vaultBypass;
+            }
+            return false;
+        } catch (Throwable ex) {
+            return true;
+        }
+    }
+
+    @Nullable
+    private Boolean checkLuckPermsBypassJoin(@NotNull UUID uuid) {
+        try {
+            Class<?> lpClass = Class.forName("net.luckperms.api.LuckPerms");
+            RegisteredServiceProvider<?> rsp = Bukkit.getServicesManager().getRegistration(lpClass);
+            if (rsp == null || rsp.getProvider() == null) {
+                return null;
+            }
+            Object lp = rsp.getProvider();
+            Object userManager = lpClass.getMethod("getUserManager").invoke(lp);
+            Object user = userManager.getClass().getMethod("getUser", UUID.class).invoke(userManager, uuid);
+            if (user == null) {
+                // LuckPerms 已安装但当前用户尚未在缓存中，保守交由 PlayerJoinEvent 判定
+                return Boolean.TRUE;
+            }
+            Object cachedData = user.getClass().getMethod("getCachedData").invoke(user);
+            Object permData = cachedData.getClass().getMethod("getPermissionData").invoke(cachedData);
+            Method checkPerm = permData.getClass().getMethod("checkPermission", String.class);
+            Object resBypass = checkPerm.invoke(permData, PERM_BYPASS_JOIN);
+            if (Boolean.TRUE.equals(resBypass.getClass().getMethod("asBoolean").invoke(resBypass))) {
+                return Boolean.TRUE;
+            }
+            Object resAdmin = checkPerm.invoke(permData, "yess.admin");
+            return Boolean.TRUE.equals(resAdmin.getClass().getMethod("asBoolean").invoke(resAdmin));
+        } catch (ClassNotFoundException ignored) {
+            return null;
+        } catch (Throwable ex) {
+            return Boolean.TRUE;
+        }
+    }
+
+    @Nullable
+    private Boolean checkVaultBypassJoin(@NotNull OfflinePlayer offline) {
+        try {
+            Class<?> permClass = Class.forName("net.milkbowl.vault.permission.Permission");
+            RegisteredServiceProvider<?> rsp = Bukkit.getServicesManager().getRegistration(permClass);
+            if (rsp == null || rsp.getProvider() == null) {
+                return null;
+            }
+            Object provider = rsp.getProvider();
+            Method playerHas = permClass.getMethod("playerHas", String.class, OfflinePlayer.class, String.class);
+            boolean hasBypass = Boolean.TRUE.equals(playerHas.invoke(provider, null, offline, PERM_BYPASS_JOIN));
+            if (hasBypass) {
+                return Boolean.TRUE;
+            }
+            return Boolean.TRUE.equals(playerHas.invoke(provider, null, offline, "yess.admin"));
+        } catch (ClassNotFoundException ignored) {
+            return null;
+        } catch (Throwable ex) {
+            return Boolean.TRUE;
+        }
+    }
+
+    private void recordDirectSpawnRedirect(@NotNull UUID uuid, @NotNull String reason, boolean markFirstJoinDone) {
+        long now = System.nanoTime();
+        if (directSpawnRedirects.size() > 64) {
+            directSpawnRedirects.entrySet().removeIf(e -> e.getValue().isExpired(now));
+        }
+        directSpawnRedirects.put(uuid, new DirectSpawnRedirect(reason, markFirstJoinDone, now));
+    }
+
+    private boolean hasFreshDirectRedirect(@NotNull UUID uuid) {
+        DirectSpawnRedirect existing = directSpawnRedirects.get(uuid);
+        if (existing == null) {
+            return false;
+        }
+        if (existing.isExpired(System.nanoTime())) {
+            directSpawnRedirects.remove(uuid, existing);
+            return false;
+        }
+        return true;
+    }
+
+    @Nullable
+    private DirectSpawnRedirect consumeFreshDirectRedirect(@NotNull UUID uuid) {
+        DirectSpawnRedirect redirect = directSpawnRedirects.remove(uuid);
+        if (redirect == null || redirect.isExpired(System.nanoTime())) {
+            return null;
+        }
+        return redirect;
+    }
+
+    /**
+     * 使用 {@link EventPriority#HIGH} 早于 {@code WorldModule}（{@link EventPriority#MONITOR}）登记入服重定向保护窗口，
+     * 确保延迟/跨服回主城路径绝不会把途经默认世界误判为首次进入或污染历史位置。
+     */
+    @EventHandler(priority = EventPriority.HIGH)
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
         UUID uuid = player.getUniqueId();
+
+        // 1. 已在登录出生定位事件中零途经直达同服主城：仅补写 first_join_done 标记并跳过二次传送
+        DirectSpawnRedirect direct = consumeFreshDirectRedirect(uuid);
+        if (direct != null) {
+            if (direct.markFirstJoinDone()) {
+                setPlayerFlag(uuid, KV_FIRST_JOIN_DONE, true).whenComplete((ignored, flagErr) -> {
+                    if (flagErr != null) {
+                        plugin().getLogger().log(Level.WARNING,
+                                "[spawn] 写入首次入服主城标记失败: " + uuid, flagErr);
+                    }
+                });
+            }
+            return;
+        }
+
         boolean firstJoinEnabled = moduleConfig().getBoolean("first-join.enabled", true);
         boolean everyJoinEnabled = moduleConfig().getBoolean("join.enabled", false);
-        long delayTicks = Math.max(1L, moduleConfig().getLong("first-join.delay-ticks", 3L));
-
         if (!firstJoinEnabled && !everyJoinEnabled) {
             return;
         }
 
         boolean bypassJoin = hasPermission(player, PERM_BYPASS_JOIN);
         boolean localFirstJoin = !player.hasPlayedBefore();
-        if (firstJoinEnabled && localFirstJoin) {
-            getPlayerFlag(uuid, KV_FIRST_JOIN_DONE, false).whenComplete((done, err) -> {
-                if (err != null) {
-                    plugin().getLogger().log(Level.WARNING, "检查首次入服主城标记失败: " + uuid, err);
-                    return;
-                }
-                if (!Boolean.TRUE.equals(done)) {
-                    scheduleSpawnTeleport(player, delayTicks, "spawn:first-join", true);
-                } else if (everyJoinEnabled && !bypassJoin) {
-                    scheduleSpawnTeleport(player, delayTicks, "spawn:join", false);
-                }
-            });
+        boolean needFirstJoinCheck = firstJoinEnabled && localFirstJoin;
+        boolean needEveryJoin = everyJoinEnabled && !bypassJoin;
+        if (!needFirstJoinCheck && !needEveryJoin) {
             return;
         }
 
-        if (everyJoinEnabled && !bypassJoin) {
-            scheduleSpawnTeleport(player, delayTicks, "spawn:join", false);
-        }
+        long delayTicks = Math.max(1L, moduleConfig().getLong("first-join.delay-ticks", 3L));
+        CrossServerTeleportService.JoinRedirectHandle redirectHandle = beginManagedJoinRedirect(uuid);
+
+        // 先等待跨服票据查库结果：若玩家本身是跨服落地而来，则不抢占其落地目标
+        teleportService().awaitCrossServerLandingCheck(uuid).whenComplete((claimedCrossServer, crossErr) -> {
+            if (!isEnabled() || !player.isOnline() || Boolean.TRUE.equals(claimedCrossServer)) {
+                finishManagedJoinRedirect(redirectHandle, false);
+                return;
+            }
+            if (needFirstJoinCheck) {
+                getPlayerFlag(uuid, KV_FIRST_JOIN_DONE, false).whenComplete((done, err) -> {
+                    if (!isEnabled() || !player.isOnline()) {
+                        finishManagedJoinRedirect(redirectHandle, false);
+                        return;
+                    }
+                    if (err != null) {
+                        plugin().getLogger().log(Level.WARNING, "检查首次入服主城标记失败: " + uuid, err);
+                        finishManagedJoinRedirect(redirectHandle, false);
+                        return;
+                    }
+                    if (!Boolean.TRUE.equals(done)) {
+                        redirectHandle.markInProgress();
+                        scheduleSpawnTeleport(player, delayTicks, "spawn:first-join", true, redirectHandle);
+                    } else if (needEveryJoin) {
+                        redirectHandle.markInProgress();
+                        scheduleSpawnTeleport(player, delayTicks, "spawn:join", false, redirectHandle);
+                    } else {
+                        finishManagedJoinRedirect(redirectHandle, false);
+                    }
+                });
+                return;
+            }
+            if (needEveryJoin) {
+                redirectHandle.markInProgress();
+                scheduleSpawnTeleport(player, delayTicks, "spawn:join", false, redirectHandle);
+            } else {
+                finishManagedJoinRedirect(redirectHandle, false);
+            }
+        });
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerQuit(PlayerQuitEvent event) {
+        UUID uuid = event.getPlayer().getUniqueId();
+        directSpawnRedirects.remove(uuid);
+        skippedCrossServerRespawn.remove(uuid);
+        activeJoinRedirects.removeIf(handle -> {
+            if (uuid.equals(handle.playerUuid())) {
+                handle.finish(false);
+                return true;
+            }
+            return false;
+        });
     }
 
     private void handlePlayerRespawn(@NotNull RespawnContext ctx) {
@@ -408,45 +866,77 @@ public final class SpawnModule extends EssModule implements Listener {
 
     // ==================== 内部工具方法 ====================
 
+    @NotNull
+    private CrossServerTeleportService.JoinRedirectHandle beginManagedJoinRedirect(@NotNull UUID uuid) {
+        CrossServerTeleportService.JoinRedirectHandle handle = teleportService().beginJoinRedirectCheck(uuid);
+        activeJoinRedirects.add(handle);
+        return handle;
+    }
+
+    private void finishManagedJoinRedirect(
+            @Nullable CrossServerTeleportService.JoinRedirectHandle handle,
+            boolean redirected
+    ) {
+        if (handle == null) {
+            return;
+        }
+        activeJoinRedirects.remove(handle);
+        handle.finish(redirected);
+    }
+
+    private void finishManagedCrossServerTransfer(@Nullable CrossServerTeleportService.JoinRedirectHandle handle) {
+        if (handle == null) {
+            return;
+        }
+        activeJoinRedirects.remove(handle);
+        handle.finishCrossServerTransfer();
+    }
+
     private void scheduleSpawnTeleport(
             @NotNull Player player,
             long delayTicks,
             @NotNull String reason,
-            boolean markFirstJoinOnSuccess
+            boolean markFirstJoinOnSuccess,
+            @Nullable CrossServerTeleportService.JoinRedirectHandle redirectHandle
     ) {
         ModuleContext ctx = getContext();
         if (ctx == null || !isEnabled()) {
+            finishManagedJoinRedirect(redirectHandle, false);
             return;
         }
         String spawnKey = activeSpawnKey();
         SpawnRecord cached = spawnCache.get(spawnKey);
         if (cached != null) {
-            dispatchScheduledSpawnTeleport(ctx, player, spawnKey, cached.location(), delayTicks, reason, markFirstJoinOnSuccess);
+            dispatchScheduledSpawnTeleport(ctx, player, spawnKey, cached.location(), delayTicks, reason, markFirstJoinOnSuccess, redirectHandle);
             return;
         }
         repository.findByKeyAsync(spawnKey).whenComplete((opt, err) -> {
             if (!isEnabled()) {
+                finishManagedJoinRedirect(redirectHandle, false);
                 return;
             }
             if (err != null) {
                 plugin().getLogger().log(Level.WARNING,
                         "[spawn] 自动传送失败 (" + reason + ")：玩家 " + player.getName() + " (" + player.getUniqueId()
                                 + ") 查询主城键 '" + spawnKey + "' 发生异常", err);
+                finishManagedJoinRedirect(redirectHandle, false);
                 return;
             }
             if (opt == null || opt.isEmpty()) {
                 plugin().getLogger().warning(
                         "[spawn] 自动传送失败 (" + reason + ")：玩家 " + player.getName() + " (" + player.getUniqueId()
                                 + ") 触发回主城，但主城键 '" + spawnKey + "' 尚未设置（请先使用 /setspawn 设置主城）");
+                finishManagedJoinRedirect(redirectHandle, false);
                 return;
             }
             SpawnRecord rec = opt.get();
             spawnCache.put(rec.spawnKey(), rec);
             ModuleContext currentCtx = getContext();
             if (currentCtx == null || !isEnabled()) {
+                finishManagedJoinRedirect(redirectHandle, false);
                 return;
             }
-            dispatchScheduledSpawnTeleport(currentCtx, player, spawnKey, rec.location(), delayTicks, reason, markFirstJoinOnSuccess);
+            dispatchScheduledSpawnTeleport(currentCtx, player, spawnKey, rec.location(), delayTicks, reason, markFirstJoinOnSuccess, redirectHandle);
         });
     }
 
@@ -457,45 +947,65 @@ public final class SpawnModule extends EssModule implements Listener {
             @NotNull ServerLocation dest,
             long delayTicks,
             @NotNull String reason,
-            boolean markFirstJoinOnSuccess
+            boolean markFirstJoinOnSuccess,
+            @Nullable CrossServerTeleportService.JoinRedirectHandle redirectHandle
     ) {
-        ctx.runLater(player, () -> {
-            if (!isEnabled() || !player.isOnline()) {
-                return;
-            }
-            teleportService().teleport(player, dest, TeleportOptions.builder()
-                    .warmupSeconds(0)
-                    .bypassWarmup(true)
-                    .safeLocation(isSafeLocationEnabled())
-                    .silent(true)
-                    .reason(reason)
-                    .build()).whenComplete((result, err) -> {
-                if (err != null) {
-                    plugin().getLogger().log(Level.WARNING,
-                            "[spawn] 自动传送异常 (" + reason + ")：玩家 " + player.getName() + " (" + player.getUniqueId()
-                                    + ")，主城键 '" + spawnKey + "'，目标 " + dest.server() + ":" + dest.formatCoords(), err);
+        try {
+            ctx.runLater(player, () -> {
+                if (!isEnabled() || !player.isOnline()) {
+                    finishManagedJoinRedirect(redirectHandle, false);
                     return;
                 }
-                if (result == CrossServerTeleportService.TeleportResult.SUCCESS
-                        || result == CrossServerTeleportService.TeleportResult.TRANSFERRED_CROSS_SERVER) {
-                    if (markFirstJoinOnSuccess) {
-                        setPlayerFlag(player.getUniqueId(), KV_FIRST_JOIN_DONE, true).whenComplete((ignored, flagErr) -> {
-                            if (flagErr != null) {
-                                plugin().getLogger().log(Level.WARNING,
-                                        "[spawn] 写入首次入服主城标记失败: " + player.getUniqueId(), flagErr);
-                            }
-                        });
+                teleportService().teleport(player, dest, TeleportOptions.builder()
+                        .warmupSeconds(0)
+                        .bypassWarmup(true)
+                        .safeLocation(isSafeLocationEnabled())
+                        .silent(true)
+                        .reason(reason)
+                        .build()).whenComplete((result, err) -> {
+                    if (err != null) {
+                        plugin().getLogger().log(Level.WARNING,
+                                "[spawn] 自动传送异常 (" + reason + ")：玩家 " + player.getName() + " (" + player.getUniqueId()
+                                        + ")，主城键 '" + spawnKey + "'，目标 " + dest.server() + ":" + dest.formatCoords(), err);
+                        finishManagedJoinRedirect(redirectHandle, false);
+                        return;
                     }
-                    return;
-                }
-                if (result != CrossServerTeleportService.TeleportResult.CANCELLED_QUIT) {
-                    plugin().getLogger().warning(
-                            "[spawn] 自动传送失败 (" + reason + ")：玩家 " + player.getName() + " (" + player.getUniqueId()
-                                    + ")，主城键 '" + spawnKey + "'，目标 " + dest.server() + ":" + dest.formatCoords()
-                                    + "，原因=" + describeTeleportFailure(result));
-                }
-            });
-        }, delayTicks);
+                    if (result == CrossServerTeleportService.TeleportResult.SUCCESS) {
+                        if (markFirstJoinOnSuccess) {
+                            setPlayerFlag(player.getUniqueId(), KV_FIRST_JOIN_DONE, true).whenComplete((ignored, flagErr) -> {
+                                if (flagErr != null) {
+                                    plugin().getLogger().log(Level.WARNING,
+                                            "[spawn] 写入首次入服主城标记失败: " + player.getUniqueId(), flagErr);
+                                }
+                            });
+                        }
+                        finishManagedJoinRedirect(redirectHandle, true);
+                        return;
+                    }
+                    if (result == CrossServerTeleportService.TeleportResult.TRANSFERRED_CROSS_SERVER) {
+                        if (markFirstJoinOnSuccess) {
+                            setPlayerFlag(player.getUniqueId(), KV_FIRST_JOIN_DONE, true).whenComplete((ignored, flagErr) -> {
+                                if (flagErr != null) {
+                                    plugin().getLogger().log(Level.WARNING,
+                                            "[spawn] 写入首次入服主城标记失败: " + player.getUniqueId(), flagErr);
+                                }
+                            });
+                        }
+                        finishManagedCrossServerTransfer(redirectHandle);
+                        return;
+                    }
+                    if (result != CrossServerTeleportService.TeleportResult.CANCELLED_QUIT) {
+                        plugin().getLogger().warning(
+                                "[spawn] 自动传送失败 (" + reason + ")：玩家 " + player.getName() + " (" + player.getUniqueId()
+                                        + ")，主城键 '" + spawnKey + "'，目标 " + dest.server() + ":" + dest.formatCoords()
+                                        + "，原因=" + describeTeleportFailure(result));
+                    }
+                    finishManagedJoinRedirect(redirectHandle, false);
+                });
+            }, delayTicks);
+        } catch (RuntimeException ex) {
+            finishManagedJoinRedirect(redirectHandle, false);
+        }
     }
 
     private boolean isSafeLocationEnabled() {

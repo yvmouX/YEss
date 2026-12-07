@@ -407,6 +407,29 @@ public final class StorageManager {
         });
     }
 
+    /**
+     * 只读检查指定玩家在当前服务器是否存在尚未过期的跨服落地传送票据（不消费、不删除）。
+     */
+    public boolean hasPendingTeleport(@NotNull UUID playerUuid, @NotNull String currentServerId, long nowMillis) throws SQLException {
+        String sql = "SELECT `target_server`,`expires_at` FROM `" + table("pending_teleports") + "` WHERE `player_uuid`=?";
+        return database.withConnection(conn -> {
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, playerUuid.toString());
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        return false;
+                    }
+                    long expiresAt = rs.getLong("expires_at");
+                    if (expiresAt > 0L && nowMillis > expiresAt) {
+                        return false;
+                    }
+                    String targetServer = rs.getString("target_server");
+                    return targetServer != null && targetServer.equalsIgnoreCase(currentServerId);
+                }
+            }
+        });
+    }
+
     public int purgeExpiredPendingTeleports(long nowMillis) throws SQLException {
         String sql = "DELETE FROM `" + table("pending_teleports") + "` WHERE `expires_at` > 0 AND `expires_at` < ?";
         return database.withConnection(conn -> {

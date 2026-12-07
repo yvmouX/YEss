@@ -12,7 +12,7 @@
 - **核心能力**：
   - 支持 **全局跨服主城**（`global-spawn: true`，全网共享同一个主城，任意子服执行 `/spawn` 自动切服精准落地）与 **本服独立主城**（`global-spawn: false`，每个子服按各自 `server-id` 独立维护）。
   - 集成核心安全传送管线，支持读条预热、移动/受伤打断、同区块安全落点检测、冷却限制以及管理员跨服拉送他人回主城。
-  - 支持首次入服自动传送主城（依托核心 `player_kv` 跨服严格去重，**仅在主城存在且传送成功后才写入完成标记**，失败时输出控制台 `WARNING` 排查日志）、每次入服自动回主城（适合大厅服）与三平台兼容死亡重生回主城（Paper / Canvas 零闪烁直达，原版 Folia 自动异步传送兜底，可选优先尊重玩家床/重生锚）。
+  - 支持首次入服自动传送主城（依托核心 `player_kv` 跨服严格去重：同服主城优先在登录出生定位事件直达零途经/零闪烁，延迟或跨服路径则纳入 `CrossServerTeleportService` 入服重定向窗口，与 `world` 模块首进动作链零竞态；**仅在主城存在且传送/直达成功后才写入完成标记**，失败时输出控制台 `WARNING` 排查日志）、每次入服自动回主城（适合大厅服）与三平台兼容死亡重生回主城（Paper / Canvas 零闪烁直达，原版 Folia 自动异步传送兜底，可选优先尊重玩家床/重生锚）。
 - **共存建议**：
   - 若服务器已安装 `HuskHomes` 或 `EssentialsX Spawn` 并由它们负责 `/spawn` 与重生逻辑，保持本模块为 `false` 即可零冲突共存。
   - 在多服群组中，可仅在大厅服或所有未安装 HuskHomes 的子服单独启用本模块。
@@ -73,8 +73,8 @@ modules:
 | `teleport.cancel-on-move` | Boolean | `true` | 读条期间移动超过 `0.25` 格是否取消传送 |
 | `teleport.cancel-on-damage` | Boolean | `true` | 读条期间受到伤害是否取消传送 |
 | `teleport.safe-location` | Boolean | `true` | 落地前是否在同区块内执行安全落点检查（同时作用于 `/spawn`、首登/每次入服自动回主城与跨服重生传送） |
-| `first-join.enabled` | Boolean | `true` | 新玩家首次入服是否自动静默传送至主城（结合 `player_kv` 跨服去重；仅当主城存在且传送返回 `SUCCESS` 或 `TRANSFERRED_CROSS_SERVER` 后才写入 `first_join_done`，失败输出 `WARNING` 日志） |
-| `first-join.delay-ticks` | Long | `3` | 首次入服与每次入服自动回主城的延迟 tick 数（最低 `1`，等待客户端完成世界同步） |
+| `first-join.enabled` | Boolean | `true` | 新玩家首次入服是否自动静默传送至主城（同服主城优先经由 `AsyncPlayerSpawnLocationEvent` / `PlayerSpawnLocationEvent` 直达零途经，其余场景走延迟传送并登记入服重定向窗口；仅当直达或传送返回 `SUCCESS` / `TRANSFERRED_CROSS_SERVER` 后才写入 `first_join_done`，失败输出 `WARNING` 日志） |
+| `first-join.delay-ticks` | Long | `3` | 当无法在登录出生定位阶段直达（如跨服主城、延迟回落或服务端未派发出生定位事件）时，首次入服与每次入服自动回主城的延迟 tick 数（最低 `1`） |
 | `join.enabled` | Boolean | `false` | 是否每次登录都强制传送至主城（适合大厅服，拥有 `yess.spawn.bypass-join` 可跳过） |
 | `respawn.enabled` | Boolean | `true` | 玩家死亡重生时是否自动回到主城（基于 YLib 三平台重生桥接：Paper/Canvas 同服主城零闪烁直达，原版 Folia 自动 `teleportAsync` 兜底；跨服主城在 `onPostRespawn` 阶段延迟 `2` tick 切服落地） |
 | `respawn.respect-bed-spawn` | Boolean | `true` | 若玩家存在有效床或重生锚重生点，是否优先使用原版重生点而非主城 |
@@ -124,6 +124,13 @@ respawn:
    | `updated_at` | `BIGINT` | 最近更新毫秒时间戳 |
 2. **核心表 `{prefix}player_kv`**：
    - `namespace = "spawn"`，`k = "first_join_done"`，`v = "true"`：仅当新玩家首次入服主城传送实际成功（`SUCCESS` 或 `TRANSFERRED_CROSS_SERVER`）后才写入该标记，避免进入其他子服时重复触发；若因主城未设置、世界未加载、落点不安全或跨服未开启导致失败，则不会提前落标并在控制台输出 `WARNING` 日志。
+
+### 三平台登录出生直达与 `world` 模块零竞态协同
+
+当同时启用 `spawn`（如主城位于独立世界 `worlds_city`）与 `world`（如默认主世界 `world` 配置了 `on-first-enter: ['[delay:1][player] rtp']`）时，本模块通过双道防线保障新玩家不会途经污染 `world`：
+
+1. **第一道防线（登录出生定位零途经直达）**：动态反射适配服务端登录出生定位事件——Canvas 26.x / Paper 1.21.9+ 优先监听 `AsyncPlayerSpawnLocationEvent`（不注册已废弃的 Spigot 事件，异步线程绝不访问区块方块），Paper 1.21.4–1.21.8 自动回退 `PlayerSpawnLocationEvent`（非 Folia 主线程可选校验同区块安全落点）。同服主城且无待领取跨服票据时直接在配置/出生定位阶段把玩家落地坐标设为目标主城，`PlayerJoinEvent` 仅补写 `first_join_done = true` 并跳过二次传送。
+2. **第二道防线（入服重定向窗口保护）**：若为跨服主城、缓存冷启动或服务端未派发出生定位事件而走 `PlayerJoinEvent` 延迟回主城路径，`SpawnModule#onPlayerJoin`（`EventPriority.HIGH`）会早于 `WorldModule`（`MONITOR`）在 `CrossServerTeleportService` 登记入服重定向窗口（`beginJoinRedirectCheck` / `isJoinRedirecting` / `awaitJoinSettlement`）。在确认落地目标主城或跨服切出前，`WorldModule` 不会对途经默认世界触发 `on-first-enter` / `on-enter` / `on-leave`，也不会污染 `{prefix}world_visits` 与 `{prefix}world_last_locations`。
 
 ### 三平台死亡重生兼容机制（Paper / Folia / Canvas）
 

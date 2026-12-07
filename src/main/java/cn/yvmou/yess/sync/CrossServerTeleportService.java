@@ -35,6 +35,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -117,8 +118,9 @@ public final class CrossServerTeleportService implements Listener {
     private final Logger logger;
 
     private final Map<UUID, WarmupSession> activeWarmups = new ConcurrentHashMap<>();
-    private final Set<UUID> crossServerLandings = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, String> crossServerLandingReasons = new ConcurrentHashMap<>();
     private final Map<UUID, CompletableFuture<Boolean>> pendingLandingChecks = new ConcurrentHashMap<>();
+    private final Map<UUID, JoinRedirectHandle> joinRedirects = new ConcurrentHashMap<>();
     private final Map<String, CompletableFuture<Optional<ServerLocation>>> pendingLocateQueries = new ConcurrentHashMap<>();
     private final List<PreTeleportHook> preHooks = new CopyOnWriteArrayList<>();
     private final List<PostTeleportHook> postHooks = new CopyOnWriteArrayList<>();
@@ -176,11 +178,15 @@ public final class CrossServerTeleportService implements Listener {
             cancelWarmupInternal(uuid, TeleportResult.FAILED, false);
         }
         activeWarmups.clear();
-        crossServerLandings.clear();
+        crossServerLandingReasons.clear();
         for (CompletableFuture<Boolean> f : pendingLandingChecks.values()) {
             f.complete(Boolean.FALSE);
         }
         pendingLandingChecks.clear();
+        for (JoinRedirectHandle h : joinRedirects.values()) {
+            h.finish(false);
+        }
+        joinRedirects.clear();
         for (CompletableFuture<Optional<ServerLocation>> f : pendingLocateQueries.values()) {
             f.complete(Optional.empty());
         }
@@ -406,14 +412,30 @@ public final class CrossServerTeleportService implements Listener {
     }
 
     /**
+     * 判断传送原因是否属于入服自动回主城（首登或每次入服回主城）。
+     */
+    public static boolean isSpawnJoinReason(@Nullable String reason) {
+        return "spawn:first-join".equals(reason) || "spawn:join".equals(reason);
+    }
+
+    /**
      * 返回指定玩家是否正处于跨服传送票据查库期或落地迁移窗口期（用于避免临时登录世界覆盖原世界记录或误触发离开/普通入服逻辑）。
      */
     public boolean isCrossServerLanding(@NotNull UUID playerUuid) {
-        if (crossServerLandings.contains(playerUuid)) {
+        if (crossServerLandingReasons.containsKey(playerUuid)) {
             return true;
         }
         CompletableFuture<Boolean> check = pendingLandingChecks.get(playerUuid);
         return check != null && !check.isDone();
+    }
+
+    /**
+     * 若指定玩家正在执行跨服票据落地迁移，返回对应票据的 {@code reason}；否则返回 {@code null}。
+     */
+    @Nullable
+    public String getCrossServerLandingReason(@NotNull UUID playerUuid) {
+        String reason = crossServerLandingReasons.get(playerUuid);
+        return (reason == null || reason.isEmpty()) ? null : reason;
     }
 
     /**
@@ -423,7 +445,7 @@ public final class CrossServerTeleportService implements Listener {
      */
     @NotNull
     public CompletableFuture<Boolean> awaitCrossServerLandingCheck(@NotNull UUID playerUuid) {
-        if (crossServerLandings.contains(playerUuid)) {
+        if (crossServerLandingReasons.containsKey(playerUuid)) {
             return CompletableFuture.completedFuture(Boolean.TRUE);
         }
         CompletableFuture<Boolean> check = pendingLandingChecks.get(playerUuid);
@@ -431,6 +453,88 @@ public final class CrossServerTeleportService implements Listener {
             return check;
         }
         return CompletableFuture.completedFuture(Boolean.FALSE);
+    }
+
+    /**
+     * 返回指定玩家是否正处于任意入服重定向窗口期（包含跨服票据查库/落地期，以及 {@code spawn} 等模块的入服重定向查库/延迟传送/跨服切出期）。
+     */
+    public boolean isJoinRedirecting(@NotNull UUID playerUuid) {
+        return isCrossServerLanding(playerUuid) || joinRedirects.containsKey(playerUuid);
+    }
+
+    /**
+     * 为指定玩家开启一次入服重定向检查/迁移保护窗口（建议在 {@code PlayerJoinEvent(HIGH)} 同步调用）。
+     * 在返回的句柄调用 {@link JoinRedirectHandle#finish(boolean)} 或 {@link JoinRedirectHandle#finishCrossServerTransfer()} 之前，
+     * {@link #isJoinRedirecting(UUID)} 恒为 {@code true} 且 {@link #awaitJoinSettlement(UUID)} 会保持等待。
+     */
+    @NotNull
+    public JoinRedirectHandle beginJoinRedirectCheck(@NotNull UUID playerUuid) {
+        Objects.requireNonNull(playerUuid, "playerUuid must not be null");
+        JoinRedirectHandle handle = new JoinRedirectHandle(playerUuid);
+        JoinRedirectHandle previous = joinRedirects.put(playerUuid, handle);
+        if (previous != null) {
+            previous.finish(false);
+        }
+        return handle;
+    }
+
+    /**
+     * 标记当前玩家的入服重定向已确认进入延迟/传送执行期（保持窗口打开直至落地或失败/退出）。
+     */
+    public void markJoinRedirectInProgress(@NotNull UUID playerUuid) {
+        JoinRedirectHandle handle = joinRedirects.get(playerUuid);
+        if (handle != null) {
+            handle.markInProgress();
+        }
+    }
+
+    /**
+     * 结束入服重定向检查阶段：{@code redirected=true} 保持窗口进入迁移期，{@code false} 立即释放窗口并通知等待方。
+     */
+    public void completeJoinRedirectCheck(@NotNull UUID playerUuid, boolean redirected) {
+        JoinRedirectHandle handle = joinRedirects.get(playerUuid);
+        if (handle == null) {
+            return;
+        }
+        if (redirected) {
+            handle.markInProgress();
+        } else {
+            handle.finish(false);
+        }
+    }
+
+    /**
+     * 结束指定玩家的入服重定向迁移窗口（默认按重定向成功完成）。
+     */
+    public void finishJoinRedirect(@NotNull UUID playerUuid) {
+        finishJoinRedirect(playerUuid, true);
+    }
+
+    /**
+     * 结束指定玩家的入服重定向迁移窗口并通知 {@link #awaitJoinSettlement(UUID)} 等待方。
+     */
+    public void finishJoinRedirect(@NotNull UUID playerUuid, boolean redirected) {
+        JoinRedirectHandle handle = joinRedirects.get(playerUuid);
+        if (handle != null) {
+            handle.finish(redirected);
+        }
+    }
+
+    /**
+     * 统一等待本次登录的所有入服重定向判定与迁移（跨服传送票据 + {@code spawn} 等入服回主城）完成。
+     *
+     * @return 完成时为 {@code true} 表示玩家已被跨服票据或入服重定向接管落地/切服，调用方无需再对临时默认世界触发普通入服逻辑；
+     *         {@code false} 表示本次为普通登录（或重定向未生效/失败）
+     */
+    @NotNull
+    public CompletableFuture<Boolean> awaitJoinSettlement(@NotNull UUID playerUuid) {
+        CompletableFuture<Boolean> crossCheck = awaitCrossServerLandingCheck(playerUuid);
+        JoinRedirectHandle redirect = joinRedirects.get(playerUuid);
+        if (redirect == null) {
+            return crossCheck;
+        }
+        return crossCheck.thenCombine(redirect.settlementFuture, (crossClaimed, redirected) ->
+                Boolean.TRUE.equals(crossClaimed) || Boolean.TRUE.equals(redirected));
     }
 
     public boolean cancelWarmup(@NotNull UUID playerUuid, @NotNull TeleportResult reason) {
@@ -486,10 +590,14 @@ public final class CrossServerTeleportService implements Listener {
     public void onPlayerQuit(PlayerQuitEvent event) {
         UUID uuid = event.getPlayer().getUniqueId();
         cancelWarmup(uuid, TeleportResult.CANCELLED_QUIT);
-        crossServerLandings.remove(uuid);
+        crossServerLandingReasons.remove(uuid);
         CompletableFuture<Boolean> pendingCheck = pendingLandingChecks.remove(uuid);
         if (pendingCheck != null && !pendingCheck.isDone()) {
             pendingCheck.complete(Boolean.FALSE);
+        }
+        JoinRedirectHandle redirect = joinRedirects.remove(uuid);
+        if (redirect != null) {
+            redirect.finish(false);
         }
     }
 
@@ -522,19 +630,19 @@ public final class CrossServerTeleportService implements Listener {
                 return;
             }
             PendingTeleport ticket = claimed.get();
-            crossServerLandings.add(uuid);
+            crossServerLandingReasons.put(uuid, ticket.reason() == null ? "" : ticket.reason());
             pendingLandingChecks.remove(uuid, checkFuture);
             checkFuture.complete(Boolean.TRUE);
             // 延迟 2 tick 在玩家实体线程落地，确保客户端完成登录世界同步
             scheduler.runLater(player, () -> {
                 if (!player.isOnline()) {
-                    crossServerLandings.remove(uuid);
+                    crossServerLandingReasons.remove(uuid);
                     return;
                 }
                 boolean safeCheck = configSupplier.get().teleport().safeLocationCheck();
                 boolean silentLanding = isSilentCrossServerReason(ticket.reason());
                 performLocalTeleport(player, ticket.destination(), safeCheck, ticket.reason(), silentLanding, false, true)
-                        .whenComplete((res, err) -> crossServerLandings.remove(uuid));
+                        .whenComplete((res, err) -> crossServerLandingReasons.remove(uuid));
             }, 2L);
         });
     }
@@ -676,7 +784,7 @@ public final class CrossServerTeleportService implements Listener {
     }
 
     private static boolean isSilentCrossServerReason(@Nullable String reason) {
-        return "spawn:first-join".equals(reason) || "spawn:join".equals(reason);
+        return isSpawnJoinReason(reason);
     }
 
     /**
@@ -903,6 +1011,66 @@ public final class CrossServerTeleportService implements Listener {
         double dy = origin.getY() - current.getY();
         double dz = origin.getZ() - current.getZ();
         return (dx * dx + dy * dy + dz * dz) > MOVE_CANCEL_DISTANCE_SQ;
+    }
+
+    /**
+     * 会话安全的入服重定向保护句柄（基于对象引用移除，防止玩家瞬断重连时旧异步回调误清会话）。
+     */
+    public final class JoinRedirectHandle {
+        private final UUID playerUuid;
+        private final CompletableFuture<Boolean> settlementFuture = new CompletableFuture<>();
+        private final AtomicBoolean closed = new AtomicBoolean(false);
+        private volatile boolean inProgress;
+
+        private JoinRedirectHandle(@NotNull UUID playerUuid) {
+            this.playerUuid = playerUuid;
+        }
+
+        @NotNull
+        public UUID playerUuid() {
+            return playerUuid;
+        }
+
+        public boolean isInProgress() {
+            return inProgress;
+        }
+
+        public boolean isClosed() {
+            return closed.get();
+        }
+
+        /** 确认进入延迟/异步重定向迁移阶段，保持保护窗口打开直至传送完成或失败/退出。 */
+        public void markInProgress() {
+            if (!closed.get()) {
+                this.inProgress = true;
+            }
+        }
+
+        /** 结束入服重定向窗口：{@code redirected=true} 表示已成功落地至目标位置；{@code false} 表示未重定向或失败。 */
+        public void finish(boolean redirected) {
+            if (!closed.compareAndSet(false, true)) {
+                return;
+            }
+            joinRedirects.remove(playerUuid, this);
+            settlementFuture.complete(redirected);
+        }
+
+        /**
+         * 标记已成功触发跨服切服：通知本服登录等待方重定向已生效，同时保留 {@link #isJoinRedirecting(UUID)} 为 {@code true}
+         * 直至代理断开触发 {@code PlayerQuitEvent} 清理，杜绝切服瞬间把途经默认世界坐标覆盖进历史记录。
+         */
+        public void finishCrossServerTransfer() {
+            if (!closed.compareAndSet(false, true)) {
+                return;
+            }
+            this.inProgress = true;
+            settlementFuture.complete(Boolean.TRUE);
+            try {
+                scheduler.runLaterAsync(() -> joinRedirects.remove(playerUuid, this), 200L);
+            } catch (RuntimeException ignored) {
+                joinRedirects.remove(playerUuid, this);
+            }
+        }
     }
 
     private static final class WarmupSession {

@@ -9,6 +9,8 @@ import cn.yvmou.yess.YEssPlugin;
 import cn.yvmou.yess.core.ModuleIds;
 import cn.yvmou.yess.core.PendingTeleport;
 import cn.yvmou.yess.core.ServerLocation;
+import cn.yvmou.yess.module.spawn.SpawnModule;
+import cn.yvmou.yess.module.spawn.SpawnRecord;
 import cn.yvmou.yess.module.world.WorldActionExecutor;
 import cn.yvmou.yess.module.world.WorldCatalog;
 import cn.yvmou.yess.module.world.WorldCatalogEntry;
@@ -61,6 +63,7 @@ import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 import org.mockito.Mockito;
+import org.spigotmc.event.player.PlayerSpawnLocationEvent;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -74,6 +77,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1385,6 +1389,270 @@ class WorldModuleTest {
         assertFalse(welcomePlain.contains("<gold>"), "%world_alias% must render color in [message]: " + welcomePlain);
         assertTrue(welcomePlain.contains("资源世界"), "Expected 资源世界 in action message: " + welcomePlain);
         assertTrue(hasColoredText(welcomeComp.get(), "资源世界", NamedTextColor.GOLD));
+    }
+
+    // =========================================================================
+    // 15. 回归测试：SpawnModule 首登主城（直达出生事件 + 延迟 3 tick 双路径）与 WorldModule 零竞态协同
+    // =========================================================================
+
+    @Test
+    void spawnFirstJoinAndWorldOnFirstEnterZeroRaceAcrossDirectAndDelayedPaths() throws Exception {
+        World cityWorld = server.addSimpleWorld("worlds_city");
+        prepareSafeSpot(cityWorld, 10, 65, 10);
+        cityWorld.setSpawnLocation(10, 65, 10);
+
+        List<String> rtpInvocations = new CopyOnWriteArrayList<>();
+        server.getCommandMap().register("testrtp", new Command("rtp") {
+            @Override
+            public boolean execute(@NotNull CommandSender sender, @NotNull String label, @NotNull String[] args) {
+                rtpInvocations.add(sender.getName());
+                return true;
+            }
+        });
+
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.SPAWN));
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.WORLD));
+
+        SpawnModule spawnMod = (SpawnModule) plugin.moduleManager().getModule(ModuleIds.SPAWN).orElseThrow();
+        spawnMod.moduleConfig().set("first-join.enabled", true);
+        spawnMod.moduleConfig().set("first-join.delay-ticks", 3);
+        spawnMod.moduleConfig().set("join.enabled", false);
+        spawnMod.moduleConfig().set("teleport.warmup-seconds", 0);
+        spawnMod.moduleConfig().set("teleport.safe-location", true);
+        spawnMod.saveModuleConfig();
+
+        ServerLocation citySpawn = new ServerLocation("survival-1", "worlds_city", 10.5, 65.0, 10.5, 90f, 0f);
+        spawnMod.repository().upsert(new SpawnRecord("default", citySpawn, System.currentTimeMillis()));
+        spawnMod.refreshCacheAsync();
+
+        WorldModule worldMod = (WorldModule) plugin.moduleManager().getModule(ModuleIds.WORLD).orElseThrow();
+        worldMod.moduleConfig().set("rules.trigger-enter-on-join", true);
+        worldMod.moduleConfig().set("defaults.teleport.warmup-seconds", 0);
+        worldMod.moduleConfig().set("defaults.teleport.cooldown-seconds", 0);
+        worldMod.moduleConfig().set("worlds.world.alias", "main");
+        worldMod.moduleConfig().set("worlds.world.remember-last-location", true);
+        worldMod.moduleConfig().set("worlds.world.on-first-enter", List.of("[delay:1][player] rtp"));
+        worldMod.moduleConfig().set("worlds.world.on-leave", List.of("[message] <red>WORLD_LEAVE_POLLUTED"));
+        worldMod.moduleConfig().set("worlds.worlds_city.alias", "city");
+        worldMod.moduleConfig().set("worlds.worlds_city.on-first-enter", List.of("[message] <aqua>CITY_FIRST_ENTER"));
+        worldMod.saveModuleConfig();
+        assertTrue(plugin.reloadSingleModule(ModuleIds.WORLD));
+
+        // --- 场景 A：直接 PlayerSpawnLocationEvent 路径（Paper 1.21.4-1.21.8）---
+        PlayerMock newbieSync = new PlayerMock(server, "NewbieSync", UUID.randomUUID());
+        newbieSync.setLocation(new Location(mainWorld, 0.5, 64.0, 0.5));
+        PlayerSpawnLocationEvent spawnEvent = new PlayerSpawnLocationEvent(newbieSync, new Location(mainWorld, 0.5, 64.0, 0.5));
+        Bukkit.getPluginManager().callEvent(spawnEvent);
+        assertEquals("worlds_city", spawnEvent.getSpawnLocation().getWorld().getName(),
+                "PlayerSpawnLocationEvent must redirect brand-new player directly to worlds_city");
+        assertEquals(10.5, spawnEvent.getSpawnLocation().getX(), 1e-6);
+
+        // 模拟服务端按 PlayerSpawnLocationEvent 结果在入服前直接把玩家放入 worlds_city（登录放置不派发 PlayerTeleportEvent）
+        newbieSync.setLocation(spawnEvent.getSpawnLocation());
+        server.addPlayer(newbieSync);
+        scheduler.tick(5);
+
+        assertEquals("worlds_city", newbieSync.getLocation().getWorld().getName());
+        assertEquals(10.5, newbieSync.getLocation().getX(), 1e-6);
+        assertTrue(plugin.storage().getPlayerFlag(
+                        newbieSync.getUniqueId(), ModuleIds.SPAWN, SpawnModule.KV_FIRST_JOIN_DONE, false),
+                "first_join_done must be true after direct spawn-location join");
+        assertEquals(0L, rtpInvocations.stream().filter("NewbieSync"::equals).count(),
+                "Direct spawn-location first join must NEVER trigger world on-first-enter (/rtp)");
+        assertFalse(worldMod.repository().hasVisited(newbieSync.getUniqueId(), "survival-1", "world"),
+                "yess_world_visits must not contain world after direct spawn-location first join");
+        assertTrue(worldMod.repository().findLastLocation(newbieSync.getUniqueId(), "survival-1", "world").isEmpty(),
+                "yess_world_last_locations must not contain world after direct spawn-location first join");
+        List<String> syncJoinMsgs = drainAllPlain(newbieSync);
+        assertEquals(1L, syncJoinMsgs.stream().filter(s -> s.contains("CITY_FIRST_ENTER")).count(),
+                "worlds_city on-first-enter should fire once on join, got: " + syncJoinMsgs);
+        assertTrue(syncJoinMsgs.stream().noneMatch(s -> s.contains("WORLD_LEAVE_POLLUTED")),
+                "Default world on-leave must never fire on join, got: " + syncJoinMsgs);
+
+        // 从 worlds_city 主动 /world main 进入 world -> 此时才精准触发 1 次 world.on-first-enter (/rtp) 并写入 world_visits
+        assertTrue(newbieSync.performCommand("world main"));
+        scheduler.tick(2);
+        assertEquals("world", newbieSync.getLocation().getWorld().getName());
+        assertEquals(1L, rtpInvocations.stream().filter("NewbieSync"::equals).count(),
+                "Explicit /world main from worlds_city must trigger world on-first-enter (/rtp) exactly once");
+        assertTrue(worldMod.repository().hasVisited(newbieSync.getUniqueId(), "survival-1", "world"),
+                "yess_world_visits must record world after explicit /world main");
+
+        // --- 场景 B：Canvas 26.x / Paper 1.21.9+ 异步出生定位路径（AsyncPlayerSpawnLocationEvent 逻辑）---
+        UUID asyncUuid = UUID.randomUUID();
+        AtomicReference<Location> asyncSpawnTarget = new AtomicReference<>();
+        spawnMod.handleAsyncSpawnLocation(asyncUuid, true, asyncSpawnTarget::set);
+        assertNotNull(asyncSpawnTarget.get(), "Async spawn location must redirect new player to worlds_city");
+        assertEquals("worlds_city", asyncSpawnTarget.get().getWorld().getName());
+        assertEquals(10.5, asyncSpawnTarget.get().getX(), 1e-6);
+
+        PlayerMock newbieAsync = new PlayerMock(server, "NewbieAsync", asyncUuid);
+        newbieAsync.setLocation(asyncSpawnTarget.get());
+        server.addPlayer(newbieAsync);
+        scheduler.tick(5);
+
+        assertEquals("worlds_city", newbieAsync.getLocation().getWorld().getName());
+        assertTrue(plugin.storage().getPlayerFlag(asyncUuid, ModuleIds.SPAWN, SpawnModule.KV_FIRST_JOIN_DONE, false));
+        assertEquals(0L, rtpInvocations.stream().filter("NewbieAsync"::equals).count());
+        assertFalse(worldMod.repository().hasVisited(asyncUuid, "survival-1", "world"));
+        assertTrue(worldMod.repository().findLastLocation(asyncUuid, "survival-1", "world").isEmpty());
+
+        assertTrue(newbieAsync.performCommand("world main"));
+        scheduler.tick(2);
+        assertEquals(1L, rtpInvocations.stream().filter("NewbieAsync"::equals).count());
+        assertTrue(worldMod.repository().hasVisited(asyncUuid, "survival-1", "world"));
+
+        // --- 场景 C：无出生事件、仅走 PlayerJoinEvent 延迟 3 tick 路径（第二道防线）---
+        PlayerMock newbieDelayed = new PlayerMock(server, "NewbieDelayed", UUID.randomUUID());
+        newbieDelayed.setLocation(new Location(mainWorld, 0.5, 64.0, 0.5));
+        server.addPlayer(newbieDelayed);
+
+        // 第 0~2 tick 等待期间处于入服重定向窗口：world 绝对不触发 /rtp、不写 visits、不写 last_locations
+        assertTrue(plugin.teleportService().isJoinRedirecting(newbieDelayed.getUniqueId()),
+                "Join redirect window must remain active during 3-tick delay");
+        scheduler.tick(2);
+        assertEquals(0L, rtpInvocations.stream().filter("NewbieDelayed"::equals).count(),
+                "Must not trigger world /rtp during 3-tick spawn delay");
+        assertFalse(worldMod.repository().hasVisited(newbieDelayed.getUniqueId(), "survival-1", "world"));
+        assertTrue(worldMod.repository().findLastLocation(newbieDelayed.getUniqueId(), "survival-1", "world").isEmpty());
+
+        // 推进至第 3 tick（+ 额外 3 tick 验证无残留延迟动作）：落地 worlds_city 且零污染 world
+        scheduler.tick(4);
+        assertFalse(plugin.teleportService().isJoinRedirecting(newbieDelayed.getUniqueId()),
+                "Join redirect window must close once delayed spawn teleport completes");
+        assertEquals("worlds_city", newbieDelayed.getLocation().getWorld().getName());
+        assertEquals(10.5, newbieDelayed.getLocation().getX(), 1e-6);
+        assertTrue(plugin.storage().getPlayerFlag(
+                        newbieDelayed.getUniqueId(), ModuleIds.SPAWN, SpawnModule.KV_FIRST_JOIN_DONE, false),
+                "first_join_done must be true after delayed spawn teleport");
+        assertEquals(0L, rtpInvocations.stream().filter("NewbieDelayed"::equals).count(),
+                "Delayed first-join spawn must NEVER trigger world on-first-enter (/rtp)");
+        assertFalse(worldMod.repository().hasVisited(newbieDelayed.getUniqueId(), "survival-1", "world"),
+                "yess_world_visits must NOT contain world after delayed first-join spawn");
+        assertTrue(worldMod.repository().findLastLocation(newbieDelayed.getUniqueId(), "survival-1", "world").isEmpty(),
+                "yess_world_last_locations must NOT contain world after delayed first-join spawn");
+        List<String> delayedJoinMsgs = drainAllPlain(newbieDelayed);
+        assertEquals(1L, delayedJoinMsgs.stream().filter(s -> s.contains("CITY_FIRST_ENTER")).count(),
+                "worlds_city on-first-enter should fire once after delayed landing, got: " + delayedJoinMsgs);
+        assertTrue(delayedJoinMsgs.stream().noneMatch(s -> s.contains("WORLD_LEAVE_POLLUTED")),
+                "Transient world on-leave must NOT fire on delayed spawn redirect, got: " + delayedJoinMsgs);
+
+        // 玩家随后主动 /world main 进入 world -> 精准触发 1 次 /rtp 并写入 yess_world_visits
+        assertTrue(newbieDelayed.performCommand("world main"));
+        scheduler.tick(2);
+        assertEquals("world", newbieDelayed.getLocation().getWorld().getName());
+        assertEquals(1L, rtpInvocations.stream().filter("NewbieDelayed"::equals).count(),
+                "Explicit /world main after delayed spawn must trigger world on-first-enter (/rtp) exactly once");
+        assertTrue(worldMod.repository().hasVisited(newbieDelayed.getUniqueId(), "survival-1", "world"),
+                "yess_world_visits must record world after explicit /world main");
+    }
+
+    @Test
+    void slowAsyncDbSpawnJoinRedirectRespectsTriggerEnterOnJoinAndProtectsQuitAndCrossServer() throws Exception {
+        MockBukkit.unmock();
+        server = MockBukkit.mock();
+        mainWorld = server.addSimpleWorld("world");
+        World cityWorld = server.addSimpleWorld("worlds_city");
+        prepareSafeSpot(mainWorld, 0, 64, 0);
+        prepareSafeSpot(cityWorld, 10, 65, 10);
+        mainWorld.setSpawnLocation(0, 64, 0);
+        cityWorld.setSpawnLocation(10, 65, 10);
+
+        List<String> rtpInvocations = new CopyOnWriteArrayList<>();
+        server.getCommandMap().register("testrtp2", new Command("rtp") {
+            @Override
+            public boolean execute(@NotNull CommandSender sender, @NotNull String label, @NotNull String[] args) {
+                rtpInvocations.add(sender.getName());
+                return true;
+            }
+        });
+
+        TestScheduler manual = TestScheduler.manual();
+        InMemoryCrossServerBus bus = new InMemoryCrossServerBus("survival-1");
+        YEssPlugin.setTestOverrides(new YEssPlugin.TestOverrides(manual, null, bus, null));
+        plugin = MockBukkit.load(YEssPlugin.class);
+        plugin.getConfig().set("cross-server.enabled", true);
+        plugin.getConfig().set("cross-server.transport", "redis");
+        plugin.saveConfig();
+        plugin.reloadCore();
+        manual.runPending();
+
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.SPAWN));
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.WORLD));
+        manual.runPending();
+
+        SpawnModule spawnMod = (SpawnModule) plugin.moduleManager().getModule(ModuleIds.SPAWN).orElseThrow();
+        spawnMod.moduleConfig().set("first-join.enabled", true);
+        spawnMod.moduleConfig().set("first-join.delay-ticks", 3);
+        spawnMod.moduleConfig().set("teleport.warmup-seconds", 0);
+        spawnMod.saveModuleConfig();
+        spawnMod.repository().upsert(new SpawnRecord(
+                "default", new ServerLocation("survival-1", "worlds_city", 10.5, 65.0, 10.5, 0f, 0f), System.currentTimeMillis()
+        ));
+        spawnMod.refreshCacheAsync();
+        manual.runPending();
+
+        WorldModule worldMod = (WorldModule) plugin.moduleManager().getModule(ModuleIds.WORLD).orElseThrow();
+        worldMod.moduleConfig().set("rules.trigger-enter-on-join", false);
+        worldMod.moduleConfig().set("rules.trigger-leave-on-quit", true);
+        worldMod.moduleConfig().set("worlds.world.on-first-enter", List.of("[delay:1][player] rtp"));
+        worldMod.moduleConfig().set("worlds.world.on-leave", List.of("[message] <red>WORLD_LEAVE_POLLUTED"));
+        worldMod.moduleConfig().set("worlds.worlds_city.forced-gamemode", "ADVENTURE");
+        worldMod.moduleConfig().set("worlds.worlds_city.on-first-enter", List.of("[message] <aqua>CITY_ACTION"));
+        worldMod.saveModuleConfig();
+        assertTrue(plugin.reloadSingleModule(ModuleIds.WORLD));
+        manual.runPending();
+
+        // 1. 慢速 DB 下延迟首登回主城且 trigger-enter-on-join=false：应用 worlds_city 强制模式，不触发动作链，零污染 world
+        PlayerMock slowNewbie = new PlayerMock(server, "SlowNewbie", UUID.randomUUID());
+        slowNewbie.setGameMode(GameMode.SURVIVAL);
+        server.addPlayer(slowNewbie);
+
+        assertTrue(plugin.teleportService().isJoinRedirecting(slowNewbie.getUniqueId()));
+        manual.runPending();
+        assertTrue(plugin.teleportService().isJoinRedirecting(slowNewbie.getUniqueId()));
+
+        manual.tick(3);
+        manual.runPending();
+        assertEquals("worlds_city", slowNewbie.getLocation().getWorld().getName());
+        assertEquals(GameMode.ADVENTURE, slowNewbie.getGameMode(),
+                "Target spawn world forced-gamemode must still apply when trigger-enter-on-join=false");
+        assertEquals(0L, rtpInvocations.stream().filter("SlowNewbie"::equals).count());
+        assertFalse(worldMod.repository().hasVisited(slowNewbie.getUniqueId(), "survival-1", "world"));
+        assertTrue(worldMod.repository().findLastLocation(slowNewbie.getUniqueId(), "survival-1", "world").isEmpty());
+        assertTrue(drainAllPlain(slowNewbie).stream().noneMatch(s -> s.contains("CITY_ACTION")),
+                "Spawn join redirect must respect trigger-enter-on-join=false");
+
+        // 2. 重定向窗口期内玩家断线：不得把途经的 world 写入 last_locations 或触发 world.on-leave
+        PlayerMock midQuit = new PlayerMock(server, "MidRedirectQuit", UUID.randomUUID());
+        server.addPlayer(midQuit);
+        manual.runPending();
+        assertTrue(plugin.teleportService().isJoinRedirecting(midQuit.getUniqueId()));
+        midQuit.disconnect();
+        manual.runPending();
+        assertTrue(worldMod.repository().findLastLocation(midQuit.getUniqueId(), "survival-1", "world").isEmpty(),
+                "Quitting during spawn join redirect window must not pollute world_last_locations");
+        assertTrue(drainAllPlain(midQuit).stream().noneMatch(s -> s.contains("WORLD_LEAVE_POLLUTED")));
+
+        // 3. 跨服主城首登切服：发起切服与随后离服均不把本服途经的 world 写入 last_locations 或 world_visits
+        spawnMod.repository().upsert(new SpawnRecord(
+                "default", new ServerLocation("lobby", "worlds_city", 10.5, 65.0, 10.5, 0f, 0f), System.currentTimeMillis()
+        ));
+        spawnMod.refreshCacheAsync();
+        manual.runPending();
+
+        PlayerMock crossNewbie = new PlayerMock(server, "CrossSpawnNewbie", UUID.randomUUID());
+        server.addPlayer(crossNewbie);
+        manual.runPending();
+        manual.tick(3);
+        manual.runPending();
+        // 切服票据已写入 lobby，随后代理断开当前服触发 quit
+        assertTrue(plugin.storage().claimPendingTeleport(crossNewbie.getUniqueId(), "lobby", System.currentTimeMillis()).isPresent());
+        crossNewbie.disconnect();
+        manual.runPending();
+        assertFalse(worldMod.repository().hasVisited(crossNewbie.getUniqueId(), "survival-1", "world"));
+        assertTrue(worldMod.repository().findLastLocation(crossNewbie.getUniqueId(), "survival-1", "world").isEmpty(),
+                "Cross-server spawn transfer and subsequent quit must not pollute local default world last_locations");
     }
 
     // ==================== 辅助工具 ====================

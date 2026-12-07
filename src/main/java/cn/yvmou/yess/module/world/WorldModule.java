@@ -1029,6 +1029,11 @@ public final class WorldModule extends EssModule {
             @Nullable String reason
     ) {
         UUID uuid = player.getUniqueId();
+        // 入服重定向（跨服落地或 spawn 首登/入服回城）期间，绝不记录途经默认世界到上次位置，也不缓存其离开来源
+        if (isJoinRedirecting(uuid) || CrossServerTeleportService.isSpawnJoinReason(reason)) {
+            pendingPreTeleportFromWorld.remove(uuid);
+            return;
+        }
         pendingPreTeleportFromWorld.put(uuid, from.world());
         // 只要目标与源不是同一服务器的同一世界（包括同服跨世界或跨服切服），立刻保存离开前位置
         if (!from.isSameWorld(to)) {
@@ -1053,13 +1058,13 @@ public final class WorldModule extends EssModule {
         String nowWorldName = currentWorld.getName();
         updateLocalPlayerWorld(uuid, nowWorldName);
 
-        boolean crossLanding = isCrossServerLanding(uuid);
+        boolean joinRedirect = isJoinRedirecting(uuid) || CrossServerTeleportService.isSpawnJoinReason(reason);
         String alreadyEntered = currentEnteredWorld.get(uuid);
         if (nowWorldName.equals(alreadyEntered)) {
             return;
         }
-        if (crossLanding) {
-            handleWorldEnter(player, null, currentWorld, true, true);
+        if (joinRedirect) {
+            handleWorldEnter(player, null, currentWorld, shouldRunActionsOnJoinRedirect(uuid, reason), true);
         } else if (fromWorldName != null && !fromWorldName.equals(nowWorldName)) {
             World prevWorld = findBukkitWorld(fromWorldName);
             if (prevWorld != null) {
@@ -1071,6 +1076,21 @@ public final class WorldModule extends EssModule {
 
     boolean isCrossServerLanding(@NotNull UUID playerUuid) {
         return teleportService().isCrossServerLanding(playerUuid);
+    }
+
+    boolean isJoinRedirecting(@NotNull UUID playerUuid) {
+        return teleportService().isJoinRedirecting(playerUuid);
+    }
+
+    boolean shouldRunActionsOnJoinRedirect(@NotNull UUID playerUuid, @Nullable String reason) {
+        String effectiveReason = reason != null ? reason : teleportService().getCrossServerLandingReason(playerUuid);
+        if (CrossServerTeleportService.isSpawnJoinReason(effectiveReason)) {
+            return config.triggerEnterOnJoin();
+        }
+        if (isCrossServerLanding(playerUuid)) {
+            return true;
+        }
+        return config.triggerEnterOnJoin();
     }
 
     void updateLocalPlayerWorld(@NotNull UUID playerUuid, @NotNull String worldName) {
@@ -1113,9 +1133,9 @@ public final class WorldModule extends EssModule {
         }
         preloadPlayerLastLocationsAsync(uuid);
 
-        // 等待 CrossServerTeleportService 异步票据查库完成（彻底消除慢速 MySQL 查库与普通入服之间的竞态）
-        teleportService().awaitCrossServerLandingCheck(uuid).whenComplete((claimed, err) -> {
-            if (Boolean.TRUE.equals(claimed)) {
+        // 等待所有入服重定向判定（跨服票据查库 + SpawnModule 首登/入服回主城）确认 settle 后再执行普通入服进入逻辑
+        teleportService().awaitJoinSettlement(uuid).whenComplete((redirected, err) -> {
+            if (Boolean.TRUE.equals(redirected)) {
                 return;
             }
             ModuleContext currentCtx = getContext();
@@ -1126,7 +1146,7 @@ public final class WorldModule extends EssModule {
                 if (!isEnabled() || !player.isOnline()) {
                     return;
                 }
-                if (isCrossServerLanding(uuid) || currentEnteredWorld.containsKey(uuid)) {
+                if (isJoinRedirecting(uuid) || currentEnteredWorld.containsKey(uuid)) {
                     return;
                 }
                 World world = player.getWorld();
@@ -1141,7 +1161,7 @@ public final class WorldModule extends EssModule {
         UUID uuid = player.getUniqueId();
         Location loc = player.getLocation();
         World world = loc.getWorld();
-        if (world != null && !isCrossServerLanding(uuid)) {
+        if (world != null && !isJoinRedirecting(uuid)) {
             recordDepartureServerLocation(uuid, ServerLocation.fromBukkit(serverId(), loc));
             if (config.triggerLeaveOnQuit()) {
                 handleWorldLeave(player, world, true);
@@ -1833,7 +1853,7 @@ public final class WorldModule extends EssModule {
                     continue;
                 }
                 final UUID uuid = player.getUniqueId();
-                if (isCrossServerLanding(uuid)) {
+                if (isJoinRedirecting(uuid)) {
                     continue;
                 }
                 final String currentServer = serverId();
@@ -1841,7 +1861,7 @@ public final class WorldModule extends EssModule {
                 final WorldConfig cfgSnapshot = this.config;
                 try {
                     scheduler().runTask(player, () -> {
-                        if (!player.isOnline() || isCrossServerLanding(uuid)) {
+                        if (!player.isOnline() || isJoinRedirecting(uuid)) {
                             return;
                         }
                         Location loc = player.getLocation();
@@ -1867,7 +1887,7 @@ public final class WorldModule extends EssModule {
         List<WorldRepository.WorldLastLocationRecord> batch = new ArrayList<>();
         long now = System.currentTimeMillis();
         for (Player player : Bukkit.getOnlinePlayers()) {
-            if (isCrossServerLanding(player.getUniqueId())) {
+            if (isJoinRedirecting(player.getUniqueId())) {
                 continue;
             }
             try {

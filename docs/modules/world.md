@@ -128,7 +128,7 @@ modules:
 | `cross-server.catalog-timeout-seconds` | Integer | `90` | 远端子服世界目录过期淘汰超时（秒，最小自动不低于 `2 * catalog-sync-interval-seconds`） |
 | `cross-server.resolve-timeout-ms` | Integer | `3000` | 冷启动尚未收到远端目录且数据库无出生点时，发起跨服按需出生点解析的最大等待时间（毫秒，最小 `500`） |
 | `rules.allow-fly-bypass-creative` | Boolean | `true` | 当世界设置了 `allow-fly: false` 时，是否自动对创造模式（`CREATIVE`）与旁观模式（`SPECTATOR`）玩家放行飞行 |
-| `rules.trigger-enter-on-join` | Boolean | `true` | 玩家正常登录本服时，是否触发当前所在世界的 `on-enter` / `on-first-enter` 动作链（强制模式与禁飞规则始终应用；登录流程通过 `awaitCrossServerLandingCheck` 等待异步票据查库确认非跨服落地后再触发，零竞态） |
+| `rules.trigger-enter-on-join` | Boolean | `true` | 玩家正常登录本服时，是否触发当前所在世界的 `on-enter` / `on-first-enter` 动作链（强制模式与禁飞规则始终应用；登录流程通过 `awaitJoinSettlement` 统一等待跨服票据查库与 `spawn` 首登/入服回主城重定向 settle 后再触发，零竞态） |
 | `rules.trigger-leave-on-quit` | Boolean | `false` | 玩家离线退出服务器时，是否触发当前所在世界的 `on-leave` 动作链（离线离开坐标记录不受此项影响，只要允许记忆即自动保存） |
 | `rules.protect-pets-in-no-pvp` | Boolean | `true` | 在 `pvp: false` 的世界中，是否同时拦截驯服宠物（如狼）攻击其他玩家 |
 | `rules.notify-cooldown-seconds` | Integer | `2` | 规则拦截提示（无准入权限、禁飞、禁用命令、禁 PvP）的防刷屏冷却（秒，`0` 表示不冷却） |
@@ -345,12 +345,12 @@ flowchart TD
    - 经由 YEss 核心传送管线（`/world`、`/home`、`/warp`、`/spawn`、`/tpa`、`/tp` 等）跨世界或跨服传走时，由 `PreTeleportHook` 在离开前第一时间保存源坐标 `from`。
    - 经由第三方插件、传送门或原版指令同服切世界时，由 `WorldRulesListener` 在 `PlayerTeleportEvent`（`EventPriority.MONITOR`）捕获 **`event.getFrom()`**，绝不在 `PlayerChangedWorldEvent` 中读取已被切换为新世界的 `player.getLocation()`。
    - 玩家退出服务器时由 `PlayerQuitEvent`（`EventPriority.HIGH`）落库；管理员执行 `/yess module disable world` 热停用模块时，先通过插件级 `scheduler()` 安全清空并关闭所有打开中的 `WorldGuiHolder` 菜单（防注销监听后拖出图标），再独立调度 `storage().runAsync` 落库所有非跨服落地窗口期的在线玩家位置（**不会被 `ModuleContext#cleanup()` 误取消**）；关服阶段则尽力同步批量落库。
-2. **跨服落地查库防竞态、防覆写与单次触发去重（`pendingLandingChecks` + `isCrossServerLanding` 机制）**：
-   - 玩家切入目标节点时，`CrossServerTeleportService#onPlayerJoin`（`EventPriority.HIGH`）会**同步登记** `pendingLandingChecks`（`CompletableFuture<Boolean>`）并异步领取 `pending_teleports` 票据；若命中票据，再置入 `crossServerLandings` 集合并延迟 `2` tick 完成最终异步落地。
-   - `isCrossServerLanding(UUID)` **同时覆盖异步查票据期与落地迁移期**，并向外暴露 `awaitCrossServerLandingCheck(UUID)`：
-     - **零竞态登录判定**：`WorldModule#handlePlayerJoin` 不再依赖硬编码延迟，而是等待 `awaitCrossServerLandingCheck(uuid)` 确认 `claimed == false` 后，才执行普通登录入服的世界规则与动作链，彻底消除高延迟 MySQL 下抢跑误触发默认世界规则或污染 `world_visits` 的竞态风险。
-     - **全窗口防覆写保护**：整个查票据期与落地迁移期内，`WorldRulesListener` 跳过 `PlayerTeleportEvent` 的离开坐标记录与准入拦截；同时 `WorldRulesListener#onPlayerQuit` 设为 `EventPriority.HIGH`（早于 `CrossServerTeleportService#onPlayerQuit` 的 `MONITOR` 清理），即使玩家在查库或落地瞬间断线，也不会把目标服默认登录大厅的瞬态坐标覆写进原有历史位置！
-     - **同名世界单次触发去重**：无论跨服目标位于其他世界（触发 `PlayerChangedWorldEvent`）还是与目标服默认登录世界同名（不触发 `PlayerChangedWorldEvent`，由 `PostTeleportHook` 兜底接管），均通过 `currentEnteredWorld` 去重保障目标世界的强制模式、禁飞与 `on-first-enter` / `on-enter` 动作链**精准触发且仅触发一次**。
+2. **跨服落地与 `spawn` 首登回主城统一入服重定向保护（`awaitJoinSettlement` + `isJoinRedirecting` 机制）**：
+   - 玩家连入节点时，`CrossServerTeleportService#onPlayerJoin`（`EventPriority.HIGH`）同步登记跨服票据查库，同时 `SpawnModule#onPlayerJoin`（`EventPriority.HIGH`）在需要延迟/跨服回主城时同步开启入服重定向窗口（同服主城若已通过 `AsyncPlayerSpawnLocationEvent` / `PlayerSpawnLocationEvent` 零途经直达，则玩家第 0 tick 已位于目标主城，无需途经默认世界）。
+   - `isJoinRedirecting(UUID)` **统一覆盖跨服票据查库/落地期与 `spawn` 首登/入服重定向期**，并向外暴露 `awaitJoinSettlement(UUID)`：
+     - **零竞态登录判定**：`WorldModule#handlePlayerJoin` 等待 `awaitJoinSettlement(uuid)` 确认本次登录既无跨服落地票据、也无 `spawn` 延迟/跨服回主城重定向后，才对当前世界执行普通入服的规则与动作链，彻底杜绝新玩家途经原版默认 `world` 时误触发 `world.on-first-enter`（例如 `[delay:1][player] rtp`）或污染 `{prefix}world_visits`。
+     - **全窗口防覆写保护**：整个入服重定向窗口期内，`WorldModule#onBeforeTeleport` 与 `WorldRulesListener` 均跳过途经默认世界的离开坐标保存、准入拦截与 `on-leave`；同时 `WorldRulesListener#onPlayerQuit` 设为 `EventPriority.HIGH`（早于 `CrossServerTeleportService#onPlayerQuit` 的 `MONITOR` 清理），即使玩家在重定向窗口或跨服切出瞬间断线，也不会把途经默认世界坐标覆写进 `{prefix}world_last_locations`！
+     - **目标世界精准单次触发**：无论重定向落点位于其他世界（触发 `PlayerChangedWorldEvent`）还是与默认登录世界同名（由 `PostTeleportHook` 兜底），均通过 `currentEnteredWorld` 去重保障最终到达的目标世界精准触发一次进入逻辑（跨服非主城票据始终触发动作链，`spawn:first-join` / `spawn:join` 遵从 `rules.trigger-enter-on-join` 配置）。
 
 ---
 

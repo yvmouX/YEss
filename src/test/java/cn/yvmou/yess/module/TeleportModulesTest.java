@@ -46,6 +46,7 @@ import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
+import org.spigotmc.event.player.PlayerSpawnLocationEvent;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -59,6 +60,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -379,6 +381,75 @@ class TeleportModulesTest {
         } finally {
             plugin.getLogger().removeHandler(logCapture);
         }
+    }
+
+    @Test
+    void spawnLocationEventsHandleJoinBypassCrossServerTicketAndZeroLeakOnDisable() throws Exception {
+        World cityWorld = server.addSimpleWorld("worlds_city");
+        prepareSafeSpot(cityWorld, 20, 70, 20);
+        prepareSafeSpot(world, 0, 64, 0);
+
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.SPAWN));
+        SpawnModule spawnMod = (SpawnModule) plugin.moduleManager().getModule(ModuleIds.SPAWN).orElseThrow();
+        spawnMod.moduleConfig().set("first-join.enabled", true);
+        spawnMod.moduleConfig().set("join.enabled", true);
+        spawnMod.moduleConfig().set("teleport.safe-location", true);
+        spawnMod.saveModuleConfig();
+
+        ServerLocation cityHub = new ServerLocation("survival-1", "worlds_city", 20.5, 70.0, 20.5, 180f, 0f);
+        spawnMod.repository().upsert(new SpawnRecord("default", cityHub, System.currentTimeMillis()));
+        spawnMod.refreshCacheAsync();
+
+        // 1. join.enabled=true 且玩家拥有 yess.spawn.bypass-join 且已首登过 -> 不改写出生点
+        PlayerMock builder = new PlayerMock(server, "BypassBuilder", UUID.randomUUID());
+        builder.addAttachment(plugin, SpawnModule.PERM_BYPASS_JOIN, true);
+        plugin.storage().setPlayerFlag(builder.getUniqueId(), ModuleIds.SPAWN, SpawnModule.KV_FIRST_JOIN_DONE, true);
+        Location buildSite = new Location(world, 12.5, 64.0, 12.5);
+        PlayerSpawnLocationEvent bypassEvt = new PlayerSpawnLocationEvent(builder, buildSite);
+        Bukkit.getPluginManager().callEvent(bypassEvt);
+        assertEquals("world", bypassEvt.getSpawnLocation().getWorld().getName(),
+                "Player with yess.spawn.bypass-join must keep original spawn location when first_join_done=true");
+
+        // 2. 携带指向本服的跨服落地票据 -> 同步与异步出生定位事件均不得抢占
+        UUID ticketUserId = UUID.randomUUID();
+        long now = System.currentTimeMillis();
+        plugin.storage().savePendingTeleport(new PendingTeleport(
+                ticketUserId,
+                new ServerLocation("survival-1", "world", 50.5, 64.0, 50.5, 0f, 0f),
+                "world:survival-1:world",
+                now,
+                now + 30_000L
+        ));
+        AtomicReference<Location> asyncTicketOut = new AtomicReference<>();
+        spawnMod.handleAsyncSpawnLocation(ticketUserId, true, asyncTicketOut::set);
+        assertNull(asyncTicketOut.get(), "Async spawn location must not hijack incoming cross-server teleport ticket");
+
+        PlayerMock ticketPlayer = new PlayerMock(server, "TicketTraveler", ticketUserId);
+        PlayerSpawnLocationEvent ticketEvt = new PlayerSpawnLocationEvent(ticketPlayer, new Location(world, 0.5, 64.0, 0.5));
+        Bukkit.getPluginManager().callEvent(ticketEvt);
+        assertEquals("world", ticketEvt.getSpawnLocation().getWorld().getName(),
+                "Sync spawn location must not hijack incoming cross-server teleport ticket");
+
+        // 3. 异步出生定位事件不校验区块方块（即使主城位于悬空坐标也能直接设置精确坐标，避免异步线程访问 world.getBlockAt）
+        UUID asyncNewbieId = UUID.randomUUID();
+        ServerLocation skyHub = new ServerLocation("survival-1", "worlds_city", 88.5, 120.0, 88.5, 0f, 0f);
+        spawnMod.repository().upsert(new SpawnRecord("default", skyHub, System.currentTimeMillis()));
+        spawnMod.refreshCacheAsync();
+        AtomicReference<Location> asyncSkyOut = new AtomicReference<>();
+        spawnMod.handleAsyncSpawnLocation(asyncNewbieId, true, asyncSkyOut::set);
+        assertNotNull(asyncSkyOut.get(), "Async spawn location must directly apply configured spawn without async block checks");
+        assertEquals("worlds_city", asyncSkyOut.get().getWorld().getName());
+        assertEquals(88.5, asyncSkyOut.get().getX(), 1e-6);
+
+        // 4. 停用 spawn 模块后，动态注册的出生定位监听器必须零残留注销
+        spawnMod.repository().upsert(new SpawnRecord("default", cityHub, System.currentTimeMillis()));
+        spawnMod.refreshCacheAsync();
+        assertTrue(plugin.disableModuleAndSave(ModuleIds.SPAWN));
+        PlayerMock afterDisable = new PlayerMock(server, "AfterDisableNewbie", UUID.randomUUID());
+        PlayerSpawnLocationEvent afterEvt = new PlayerSpawnLocationEvent(afterDisable, new Location(world, 0.5, 64.0, 0.5));
+        Bukkit.getPluginManager().callEvent(afterEvt);
+        assertEquals("world", afterEvt.getSpawnLocation().getWorld().getName(),
+                "Disabled spawn module must unregister spawn location listener with zero leak");
     }
 
     // =========================================================================
