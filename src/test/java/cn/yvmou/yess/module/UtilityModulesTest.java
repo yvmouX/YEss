@@ -536,11 +536,43 @@ class UtilityModulesTest {
         Inventory editorInv = p1.getOpenInventory().getTopInventory();
         assertTrue(editorInv.getHolder() instanceof KitGuiHolders.KitEditorHolder);
         editorInv.setItem(2, new ItemStack(Material.EMERALD, 12));
+        while (p1.nextComponentMessage() != null) {
+            // drain
+        }
         p1.closeInventory();
         KitDefinition afterEdit = repo.findKit("starter").orElseThrow();
         ItemStack[] editedItems = KitItemSerializer.deserializeFromBase64(afterEdit.itemsBlob());
         assertEquals(Material.EMERALD, editedItems[2].getType());
         assertEquals(12, editedItems[2].getAmount());
+
+        // 6b. MiniMessage displayName (<green>新手礼包) 在保存、列表、发放提示中均正常渲染且不泄露 <green> 字面量
+        Component savedComp = p1.nextComponentMessage();
+        assertNotNull(savedComp, "Expected kit saved confirmation");
+        String savedPlain = PlainTextComponentSerializer.plainText().serialize(savedComp);
+        assertTrue(savedPlain.contains("新手礼包") && !savedPlain.contains("<green>"),
+                "Kit saved message must render MiniMessage displayName without leaking tags: " + savedPlain);
+
+        while (p2.nextComponentMessage() != null) {
+            // drain
+        }
+        assertTrue(p2.performCommand("kit list"));
+        boolean foundKitEntry = false;
+        Component listComp;
+        while ((listComp = p2.nextComponentMessage()) != null) {
+            String plain = PlainTextComponentSerializer.plainText().serialize(listComp);
+            assertFalse(plain.contains("<green>"), "/kit list must not leak <green> tag: " + plain);
+            if (plain.contains("新手礼包")) {
+                foundKitEntry = true;
+            }
+        }
+        assertTrue(foundKitEntry, "/kit list should display rendered kit displayName 新手礼包");
+
+        assertTrue(p2.performCommand("kit get starter"));
+        Component claimedComp = p2.nextComponentMessage();
+        assertNotNull(claimedComp);
+        String claimedPlain = PlainTextComponentSerializer.plainText().serialize(claimedComp);
+        assertTrue(claimedPlain.contains("新手礼包") && !claimedPlain.contains("<green>"),
+                "/kit get must render MiniMessage displayName without leaking tags: " + claimedPlain);
 
         // 7. 再次停用与启用（验证迁移幂等不报错）
         assertTrue(plugin.disableModuleAndSave(ModuleIds.KIT));

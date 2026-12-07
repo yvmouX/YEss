@@ -270,6 +270,7 @@ public final class PortalRegionModule extends EssModule {
                 TeleportOptions opts = TeleportOptions.builder()
                         .bypassWarmup(true)
                         .safeLocation(false)
+                        .suppressSuccessMessage(region.message() != null)
                         .reason("portal:" + region.id())
                         .build();
                 teleportService().teleport(player, dest, opts);

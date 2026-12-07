@@ -46,7 +46,7 @@ cross-server:
 ### 多服共享 MySQL 推荐配置
 
 > [!IMPORTANT]
-> 多服集群部署时，**所有子服必须连接到同一个 MySQL 数据库并使用完全一致的 `storage.table-prefix`**，否则跨服传送票据（`pending_teleports`）、玩家档案、家园、地标、礼包防重领、处罚记录与小队数据将无法互通！
+> 多服集群部署时，**所有子服必须连接到同一个 MySQL 数据库并使用完全一致的 `storage.table-prefix`**，否则跨服传送票据（`pending_teleports`）、玩家档案、家园、地标、世界上次位置/出生点/首次访问记录、礼包防重领、处罚记录与小队数据将无法互通！
 
 ```yaml
 storage:
@@ -71,7 +71,7 @@ YEss 遵循「**核心最小建表 + 模块按需建表**」原则：
 - **核心 3 张表**在插件启动时由 `StorageManager#initCoreSchema()` 幂等创建。
 - **模块独立表**仅在对应模块首次启用时通过 YLib `SchemaMigration`（命名空间 `yess:<模块ID>`）自动创建，并登记版本号至 `{prefix}schema_migrations`（写入版本号采用 MySQL `INSERT IGNORE INTO` / SQLite `INSERT OR IGNORE INTO`，保障多服同时首次启动连共享 MySQL 零主键冲突）。**未启用的模块不会创建任何表。**
 
-### 全部数据表清单（`{prefix}` 默认为 `yess_`）
+### 全部数据表清单（共 18 张表：3 核心 + 2 框架/总线 + 13 模块独立表，`{prefix}` 默认为 `yess_`）
 
 | 表名 | 所属层/模块 | 建表时机 | 主键与主要字段说明 |
 | :--- | :--- | :--- | :--- |
@@ -84,6 +84,9 @@ YEss 遵循「**核心最小建表 + 模块按需建表**」原则：
 | `{prefix}homes` | `home` | `home` 首次启用 | `(player_uuid, home_name)` 复合 PK，`server`, `world`, `x`, `y`, `z`, `yaw`, `pitch`, `created_at`, `updated_at` |
 | `{prefix}warps` | `warp` | `warp` 首次启用 | `warp_name` PK，`server`, `world`, `x`, `y`, `z`, `yaw`, `pitch`, `description`, `permission_required`, `created_by`, `updated_at` |
 | `{prefix}back_locations` | `teleport` | `teleport` 首次启用 | `player_uuid` PK，`server`, `world`, `x`, `y`, `z`, `yaw`, `pitch`, `reason`, `updated_at` |
+| `{prefix}world_last_locations` | `world` | `world` 首次启用 | `(player_uuid, server, world)` 复合 PK，`x`, `y`, `z`, `yaw`, `pitch`, `updated_at`；索引 `(player_uuid)` |
+| `{prefix}world_spawns` | `world` | `world` 首次启用 | `(server, world)` 复合 PK，`x`, `y`, `z`, `yaw`, `pitch`, `updated_at` |
+| `{prefix}world_visits` | `world` | `world` 首次启用 | `(player_uuid, server, world)` 复合 PK，`first_enter_at`；索引 `(player_uuid)`（原子 `INSERT [OR] IGNORE` 跨服去重 `on-first-enter`） |
 | `{prefix}kits` | `kit` | `kit` 首次启用 | `kit_name` PK，`display_name`, `permission`, `cooldown_seconds`, `max_claims`, `first_join`, `items_blob`, `updated_at` |
 | `{prefix}kit_claims` | `kit` | `kit` 首次启用 | `(player_uuid, kit_name)` 复合 PK，`claim_count`, `last_claimed_at`；索引 `(kit_name)` |
 | `{prefix}ignores` | `private-message` | `private-message` 首次启用 | `(player_uuid, target_uuid)` 复合 PK，`created_at` |
@@ -282,7 +285,7 @@ YEss 使用标准 `BungeeCord` 插件消息通道完成跨服切服（`Connect` 
 
 ### 5.2 统一跨服安全传送管线（`CrossServerTeleportService`）
 
-`spawn`、`home`、`warp`、`tpa`、`teleport` 与 `portal-region` 全部复用同一套跨服安全传送管线：
+`spawn`、`home`、`warp`、`tpa`、`teleport`、`world` 与 `portal-region` 全部复用同一套跨服安全传送管线：
 
 ```mermaid
 sequenceDiagram
@@ -292,24 +295,50 @@ sequenceDiagram
     participant Proxy as Velocity / BungeeCord
     participant S2 as survival-2 (CrossServerTeleportService)
 
-    P->>S1: 发起跨服传送 (如 /home base 或 /tpa Bob)
+    P->>S1: 发起跨服传送 (如 /home base、/world zy 或 /tpa Bob)
     Note over S1: 1. 在实体线程执行读条预热<br/>每秒刷新倒计时(ACTION_BAR/TITLE/SUBTITLE/CHAT/NONE)+warmup-tick 音<br/>检测移动(>0.25格)与受伤取消(+cancelled 音)
-    Note over S1: 2. 触发 PreTeleportHook<br/>(供 teleport 记录 /back 返回点)
+    Note over S1: 2. 触发 PreTeleportHook<br/>(供 teleport 记录 /back，供 world 保存离开前坐标)
     S1->>DB: 3. 异步写入 pending_teleports 落地票据 (TTL 30s)
     S1->>Proxy: 4. 发送 BungeeCord Connect(survival-2)
     Proxy->>S2: 5. 玩家连接切入 survival-2
-    S2->>DB: 6. PlayerJoinEvent 异步事务原子领取并删除票据
-    Note over S2: 7. 延迟 2 tick 切回实体线程<br/>在目标区块区域线程执行安全落点修正
-    S2->>P: 8. teleportAsync 异步精准落地、播放 complete 音并触发 PostTeleportHook
+    S2->>DB: 6. PlayerJoinEvent(HIGH) 同步登记 pendingLandingChecks，异步事务原子领取票据
+    Note over S2: 7. isCrossServerLanding(uuid) 覆盖查库期与落地期<br/>命中票据后延迟 2 tick 切回实体线程，在目标区块区域线程执行安全落点修正
+    S2->>P: 8. teleportAsync 异步精准落地、播放 complete 音、触发 PostTeleportHook 并退出迁移窗口
 ```
 
 > 预热倒计时视觉模式（`teleport.warmup-display`）与全套音效（`teleport.sounds.*`，含 `warmup-tick`、`complete`、`cancelled`、`tpa-request`）在核心 `config.yml` 的 `teleport:` 节点统一配置，详见 [架构与开发者指南](architecture.md)。若传送参数启用 `TeleportOptions.silent()`，将静默跳过倒计时视觉刷新与全部音效。
+
+**跨服落地查库与迁移窗口（`pendingLandingChecks` + `isCrossServerLanding`）**：`CrossServerTeleportService#onPlayerJoin`（`EventPriority.HIGH`）会同步登记 `pendingLandingChecks`（`CompletableFuture<Boolean>`）并在命中票据后置入 `crossServerLandings`，使 `isCrossServerLanding(UUID)` **同时覆盖异步查票据期与落地迁移期**，并暴露 `awaitCrossServerLandingCheck(UUID)`。`world` 模块的入服逻辑会等待该 Future 确认无票据后才按普通登录处理（彻底消除高延迟 MySQL 查库竞态），同时结合 `PlayerQuitEvent(HIGH)` 与 `PostTeleportHook` 防止默认登录大厅瞬态坐标覆写玩家原有历史位置，并保障同名默认世界落地精准单次触发进世界规则与动作链。
 
 **跨服寻人传送（`teleportToPlayer`）**：当目标玩家在远端服时，源服先向目标服发送 `_core#tp_locate_req`，目标服在目标玩家实体线程安全读取实时 `ServerLocation` 后回复 `_core#tp_locate_res`（3 秒超时），源服拿到精确坐标后再走上述跨服落地管线。
 
 **同区块安全落点算法（`findSafeLocationInChunk`）**：
 - 若目标坐标本身脚下为安全实心方块且脚/头两格可通过且无危险方块（岩浆、火焰、灵魂火、岩浆块、仙人掌、营火、浆果丛、细雪、钟乳石、凋零玫瑰），直接原样落点。
 - 否则在当前目标位置垂直 ±8 格，以及**严格不跨越当前区块边界**的水平 2 格范围内搜寻安全点，100% 满足 Folia/Canvas 单区域线程约束。
+
+### 5.3 核心与模块跨服协议总览（`mod:<模块ID>`）
+
+所有跨服消息均按模块隔离在独立总线频道 `mod:<模块ID>` 上，未启用的模块不会注册任何订阅：
+
+| 频道 | 所属核心/模块 | 跨服动作（`action`）清单 | 协议职责概要 |
+| :--- | :--- | :--- | :--- |
+| `mod:_core` | 核心基座 | `player_join`、`player_quit`、`player_heartbeat`、`tp_locate_req`、`tp_locate_res` | 全网在线玩家心跳与跨服实时寻人定位 |
+| `mod:spawn` | `spawn` | `sync_spawn`、`force_spawn` | 全局主城坐标刷新与管理员跨服拉回主城 |
+| `mod:home` | `home` | `cache_invalidate` | 玩家跨服家园缓存失效同步 |
+| `mod:warp` | `warp` | `sync_warp`、`delete_warp`、`force_warp` | 公共地标增删同步与跨服拉送地标 |
+| `mod:tpa` | `tpa` | `request`、`request_failed`、`accept_execute`、`notify_accepted`、`deny`、`toggle_sync` | 全网跨服互传请求闭环与 `/tptoggle` 状态同步 |
+| `mod:teleport` | `teleport` | `remote_tp_loc`、`remote_tp_player`、`back_sync` | 跨服 `/tp` `/tphere` 调度与 `/back` 返回点缓存同步 |
+| `mod:world` | `world` | `world_catalog_sync`、`world_catalog_request`、`world_spawn_sync`、`world_lastpos_sync`、`world_force_tp`、`world_spawn_resolve_req`、`world_spawn_resolve_res` | 全网世界目录心跳同步、独立出生点与上次位置缓存同步、管理员跨服强传与冷启动按需出生点解析 |
+| `mod:player-utility` | `player-utility` | `state_sync` | 发光、夜视、飞行、无敌状态跨服同步 |
+| `mod:player-info` | `player-info` | `whois_request`、`whois_response` | 跨服实时 `/whois` 状态查询 |
+| `mod:kit` | `kit` | `kits_reload` | 礼包定义编辑后广播全网重载缓存 |
+| `mod:afk` | `afk` | `afk_state` | 玩家挂机状态跨服同步 |
+| `mod:chat` | `chat` | `chat`、`mention`、`clear_chat` | 跨服公屏、跨服 `@提及` 与全局清屏 |
+| `mod:private-message` | `private-message` | `pm_send`、`pm_result`、`pm_spy`、`sync_state` | 跨服私聊、送达回执、跨服监控与屏蔽/拒收同步 |
+| `mod:announcement` | `announcement` | `broadcast`、`announce_send`、`toggle_sync` | 跨服广播、手动跨服公告与个人接收开关同步 |
+| `mod:team` | `team` | `team_sync`、`team_disband`、`team_invite`、`team_invite_denied`、`team_chat`、`team_notify` | 跨服小队同步、邀请通知与小队聊天 |
+| `mod:nick` | `nick` | `sync`、`clear` | 跨服昵称更新与清除同步 |
+| `mod:moderation` | `moderation` | `kick`、`ban`、`mute`、`unmute`、`warn`、`freeze`、`freeze_quit`、`vanish`、`staff_chat`、`sudo` | 跨服实时处罚执行、冻结/隐身同步、管理频道与 Sudo |
 
 ---
 

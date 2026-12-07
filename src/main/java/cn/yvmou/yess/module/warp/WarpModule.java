@@ -317,7 +317,7 @@ public final class WarpModule extends EssModule {
 
         Player localTarget = findLocalPlayer(targetName);
         if (localTarget != null) {
-            teleportService().teleport(localTarget, warp.location(), TeleportOptions.instant("warp:" + warp.warpName()))
+            teleportService().teleport(localTarget, warp.location(), TeleportOptions.instant("warp:" + warp.warpName(), true))
                     .whenComplete((res, err) -> {
                         if (err == null && (res == CrossServerTeleportService.TeleportResult.SUCCESS
                                 || res == CrossServerTeleportService.TeleportResult.TRANSFERRED_CROSS_SERVER)) {
@@ -446,8 +446,13 @@ public final class WarpModule extends EssModule {
             if (!target.isOnline()) {
                 return;
             }
-            send(target, "teleported-other-target", actorName, warpName);
-            teleportService().teleport(target, dest, TeleportOptions.instant("warp:" + warpName));
+            teleportService().teleport(target, dest, TeleportOptions.instant("warp:" + warpName, true))
+                    .whenComplete((res, err) -> {
+                        if (err == null && (res == CrossServerTeleportService.TeleportResult.SUCCESS
+                                || res == CrossServerTeleportService.TeleportResult.TRANSFERRED_CROSS_SERVER)) {
+                            notifySenderSafe(target, "teleported-other-target", actorName, warpName);
+                        }
+                    });
         });
     }
 

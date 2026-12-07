@@ -31,6 +31,7 @@ import cn.yvmou.yess.sync.TeleportOptions;
 import com.destroystokyo.paper.event.player.PlayerPostRespawnEvent;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -810,6 +811,188 @@ class TeleportModulesTest {
     }
 
     // =========================================================================
+    // 7. 回归测试：全传送模块（spawn/warp/teleport/home）单条消息去重 + 音效保留
+    // =========================================================================
+
+    @Test
+    void teleportModulesEmitSingleSuccessMessageWithoutCoreDuplicate() throws Exception {
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.SPAWN));
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.WARP));
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.TELEPORT));
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.HOME));
+
+        SpawnModule spawnMod = (SpawnModule) plugin.moduleManager().getModule(ModuleIds.SPAWN).orElseThrow();
+        WarpModule warpMod = (WarpModule) plugin.moduleManager().getModule(ModuleIds.WARP).orElseThrow();
+        TeleportModule tpMod = (TeleportModule) plugin.moduleManager().getModule(ModuleIds.TELEPORT).orElseThrow();
+        HomeModule homeMod = (HomeModule) plugin.moduleManager().getModule(ModuleIds.HOME).orElseThrow();
+
+        spawnMod.moduleConfig().set("teleport.warmup-seconds", 0);
+        spawnMod.moduleConfig().set("teleport.cooldown-seconds", 0);
+        warpMod.moduleConfig().set("teleport.warmup-seconds", 0);
+        warpMod.moduleConfig().set("teleport.cooldown-seconds", 0);
+        homeMod.moduleConfig().set("teleport.warmup-seconds", 0);
+        homeMod.moduleConfig().set("teleport.cooldown-seconds", 0);
+        tpMod.moduleConfig().set("back.warmup-seconds", 0);
+        tpMod.moduleConfig().set("back.cooldown-seconds", 0);
+        tpMod.moduleConfig().set("rtp.warmup-seconds", 0);
+        tpMod.moduleConfig().set("rtp.cooldown-seconds", 0);
+        tpMod.moduleConfig().set("rtp.min-radius", 1);
+        tpMod.moduleConfig().set("rtp.max-radius", 3);
+        tpMod.moduleConfig().set("rtp.use-world-spawn-center", false);
+        tpMod.moduleConfig().set("rtp.center-x", 0.0);
+        tpMod.moduleConfig().set("rtp.center-z", 0.0);
+        tpMod.moduleConfig().set("rtp.respect-world-border", false);
+
+        for (int x = -4; x <= 4; x++) {
+            for (int z = -4; z <= 4; z++) {
+                prepareSafeSpot(world, x, 64, z);
+            }
+        }
+        prepareSafeSpot(world, 30, 70, 30);
+        prepareSafeSpot(world, 40, 72, 40);
+        world.getBlockAt(30, 89, 30).setType(Material.STONE);
+        world.getBlockAt(30, 90, 30).setType(Material.AIR);
+        world.getBlockAt(30, 91, 30).setType(Material.AIR);
+
+        PlayerMock admin = server.addPlayer("DedupAdmin");
+        admin.setOp(true);
+        admin.teleport(new Location(world, 30.5, 70.0, 30.5));
+        assertTrue(admin.performCommand("setspawn"));
+        assertTrue(admin.performCommand("setwarp plaza 中心广场"));
+
+        PlayerMock player = server.addPlayer("DedupPlayer");
+        player.setOp(true);
+        player.teleport(new Location(world, 40.5, 72.0, 40.5));
+        assertTrue(player.performCommand("sethome base"));
+
+        // 1. /spawn <other>（控制台）：目标玩家恰好收到 1 条 teleported-other-target（无「传送成功！」）且播放音效
+        player.teleport(new Location(world, 40.5, 72.0, 40.5));
+        drainAllPlain(player);
+        long soundsBefore = countHeardSound(player, "entity.enderman.teleport");
+        assertTrue(server.dispatchCommand(server.getConsoleSender(), "spawn DedupPlayer"));
+        List<String> spawnOtherMsgs = drainAllPlain(player);
+        assertEquals(1, spawnOtherMsgs.size(), "Console /spawn <player> must send exactly 1 message, got: " + spawnOtherMsgs);
+        assertTrue(spawnOtherMsgs.get(0).contains("你已被管理员") && spawnOtherMsgs.get(0).contains("主城"));
+        assertEquals(soundsBefore + 1, countHeardSound(player, "entity.enderman.teleport"));
+
+        // 2. /spawn（自己）：恰好收到 1 条核心「传送成功！」
+        player.teleport(new Location(world, 40.5, 72.0, 40.5));
+        drainAllPlain(player);
+        assertTrue(player.performCommand("spawn"));
+        List<String> spawnSelfMsgs = drainAllPlain(player);
+        assertEquals(1, spawnSelfMsgs.size(), "/spawn self must send exactly 1 message, got: " + spawnSelfMsgs);
+        assertTrue(spawnSelfMsgs.get(0).contains("传送成功"));
+
+        // 3. /warp <name> <other>（控制台）：目标玩家恰好收到 1 条 teleported-other-target（无「传送成功！」）
+        player.teleport(new Location(world, 40.5, 72.0, 40.5));
+        drainAllPlain(player);
+        assertTrue(server.dispatchCommand(server.getConsoleSender(), "warp plaza DedupPlayer"));
+        List<String> warpOtherMsgs = drainAllPlain(player);
+        assertEquals(1, warpOtherMsgs.size(), "Console /warp <name> <player> must send exactly 1 message, got: " + warpOtherMsgs);
+        assertTrue(warpOtherMsgs.get(0).contains("你已被管理员") && warpOtherMsgs.get(0).contains("plaza"));
+
+        // 4. /tp <target>：执行者恰好收到 1 条 tp.self-success（无「传送成功！」）
+        player.teleport(new Location(world, 40.5, 72.0, 40.5));
+        drainAllPlain(player);
+        assertTrue(player.performCommand("tp DedupAdmin"));
+        List<String> tpSelfMsgs = drainAllPlain(player);
+        assertEquals(1, tpSelfMsgs.size(), "/tp <target> must send exactly 1 message, got: " + tpSelfMsgs);
+        assertTrue(tpSelfMsgs.get(0).contains("已传送至玩家") && tpSelfMsgs.get(0).contains("DedupAdmin"));
+
+        // 5. /tphere <target>：目标玩家恰好收到 1 条 tphere.target-notified（无「传送成功！」）
+        player.teleport(new Location(world, 40.5, 72.0, 40.5));
+        drainAllPlain(player);
+        drainAllPlain(admin);
+        assertTrue(admin.performCommand("tphere DedupPlayer"));
+        List<String> tphereTargetMsgs = drainAllPlain(player);
+        assertEquals(1, tphereTargetMsgs.size(), "/tphere target must receive exactly 1 message, got: " + tphereTargetMsgs);
+        assertTrue(tphereTargetMsgs.get(0).contains("你已被管理员") && tphereTargetMsgs.get(0).contains("DedupAdmin"));
+
+        // 6. /tppos：恰好收到 1 条 tppos.success（无「传送成功！」）
+        drainAllPlain(player);
+        assertTrue(player.performCommand("tppos 30.5 70 30.5"));
+        List<String> tpposMsgs = drainAllPlain(player);
+        assertEquals(1, tpposMsgs.size(), "/tppos must send exactly 1 message, got: " + tpposMsgs);
+        assertTrue(tpposMsgs.get(0).contains("已传送至坐标"));
+
+        // 7. /top：恰好收到 1 条 top.success（无「传送成功！」）
+        drainAllPlain(player);
+        assertTrue(player.performCommand("top"));
+        List<String> topMsgs = drainAllPlain(player);
+        assertEquals(1, topMsgs.size(), "/top must send exactly 1 message, got: " + topMsgs);
+        assertTrue(topMsgs.get(0).contains("已升顶至高度"));
+
+        // 8. /back：恰好收到 1 条核心「传送成功！」
+        drainAllPlain(player);
+        assertTrue(player.performCommand("back"));
+        List<String> backMsgs = drainAllPlain(player);
+        assertEquals(1, backMsgs.size(), "/back must send exactly 1 message, got: " + backMsgs);
+        assertTrue(backMsgs.get(0).contains("传送成功"));
+
+        // 9. /home：恰好收到 1 条核心「传送成功！」
+        drainAllPlain(player);
+        assertTrue(player.performCommand("home"));
+        List<String> homeMsgs = drainAllPlain(player);
+        assertEquals(1, homeMsgs.size(), "/home must send exactly 1 message, got: " + homeMsgs);
+        assertTrue(homeMsgs.get(0).contains("传送成功"));
+
+        // 10. /rtp：仅收到搜寻提示 + 1 条 rtp.success（无额外「传送成功！」）
+        player.teleport(new Location(world, 40.5, 72.0, 40.5));
+        drainAllPlain(player);
+        assertTrue(player.performCommand("rtp"));
+        long deadline = System.currentTimeMillis() + 3000L;
+        while (Math.abs(player.getLocation().getX() - 40.5) < 1e-6 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10L);
+        }
+        List<String> rtpMsgs = drainAllPlain(player);
+        assertTrue(rtpMsgs.stream().anyMatch(s -> s.contains("随机传送完成")), "Expected rtp.success, got: " + rtpMsgs);
+        assertTrue(rtpMsgs.stream().noneMatch(s -> s.contains("传送成功")),
+                "/rtp must not emit duplicate core teleport.success, got: " + rtpMsgs);
+
+        // 11. 远端 ACTION_FORCE_SPAWN / ACTION_FORCE_WARP / ACTION_REMOTE_TP_LOC(tphere)：各仅收 1 条
+        player.teleport(new Location(world, 40.5, 72.0, 40.5));
+        drainAllPlain(player);
+        fakeBus.deliverFromRemote(CrossServerService.busChannelForModule(ModuleIds.SPAWN), "survival-2",
+                CrossServerMessage.builder("survival-2", ModuleIds.SPAWN, SpawnModule.ACTION_FORCE_SPAWN)
+                        .targetServer("survival-1")
+                        .put("targetUuid", player.getUniqueId())
+                        .put("destination", new ServerLocation("survival-1", "world", 30.5, 70.0, 30.5, 0f, 0f))
+                        .put("actorName", "RemoteAdmin")
+                        .build().toJson());
+        List<String> remoteSpawnMsgs = drainAllPlain(player);
+        assertEquals(1, remoteSpawnMsgs.size(), "Remote force spawn must send 1 message, got: " + remoteSpawnMsgs);
+        assertTrue(remoteSpawnMsgs.get(0).contains("RemoteAdmin"));
+
+        player.teleport(new Location(world, 40.5, 72.0, 40.5));
+        drainAllPlain(player);
+        fakeBus.deliverFromRemote(CrossServerService.busChannelForModule(ModuleIds.WARP), "survival-2",
+                CrossServerMessage.builder("survival-2", ModuleIds.WARP, WarpModule.ACTION_FORCE_WARP)
+                        .targetServer("survival-1")
+                        .put("targetUuid", player.getUniqueId())
+                        .put("warpName", "plaza")
+                        .put("destination", new ServerLocation("survival-1", "world", 30.5, 70.0, 30.5, 0f, 0f))
+                        .put("actorName", "RemoteAdmin")
+                        .build().toJson());
+        List<String> remoteWarpMsgs = drainAllPlain(player);
+        assertEquals(1, remoteWarpMsgs.size(), "Remote force warp must send 1 message, got: " + remoteWarpMsgs);
+        assertTrue(remoteWarpMsgs.get(0).contains("plaza"));
+
+        player.teleport(new Location(world, 40.5, 72.0, 40.5));
+        drainAllPlain(player);
+        fakeBus.deliverFromRemote(CrossServerService.busChannelForModule(ModuleIds.TELEPORT), "survival-2",
+                CrossServerMessage.builder("survival-2", ModuleIds.TELEPORT, TeleportModule.ACTION_REMOTE_TP_LOC)
+                        .targetServer("survival-1")
+                        .put("targetUuid", player.getUniqueId())
+                        .put("destination", new ServerLocation("survival-1", "world", 30.5, 70.0, 30.5, 0f, 0f))
+                        .put("actorName", "RemoteAdmin")
+                        .put("reason", "tphere")
+                        .build().toJson());
+        List<String> remoteTpHereMsgs = drainAllPlain(player);
+        assertEquals(1, remoteTpHereMsgs.size(), "Remote tphere must send 1 message, got: " + remoteTpHereMsgs);
+        assertTrue(remoteTpHereMsgs.get(0).contains("RemoteAdmin"));
+    }
+
+    // =========================================================================
     // 辅助方法与内存总线桩
     // =========================================================================
 
@@ -817,6 +1000,15 @@ class TeleportModulesTest {
         w.getBlockAt(x, y - 1, z).setType(Material.STONE);
         w.getBlockAt(x, y, z).setType(Material.AIR);
         w.getBlockAt(x, y + 1, z).setType(Material.AIR);
+    }
+
+    private static List<String> drainAllPlain(PlayerMock player) {
+        List<String> list = new ArrayList<>();
+        Component comp;
+        while ((comp = player.nextComponentMessage()) != null) {
+            list.add(PlainTextComponentSerializer.plainText().serialize(comp));
+        }
+        return list;
     }
 
     private static long countHeardSound(PlayerMock player, String soundKey) {

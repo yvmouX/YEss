@@ -117,6 +117,8 @@ public final class CrossServerTeleportService implements Listener {
     private final Logger logger;
 
     private final Map<UUID, WarmupSession> activeWarmups = new ConcurrentHashMap<>();
+    private final Set<UUID> crossServerLandings = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, CompletableFuture<Boolean>> pendingLandingChecks = new ConcurrentHashMap<>();
     private final Map<String, CompletableFuture<Optional<ServerLocation>>> pendingLocateQueries = new ConcurrentHashMap<>();
     private final List<PreTeleportHook> preHooks = new CopyOnWriteArrayList<>();
     private final List<PostTeleportHook> postHooks = new CopyOnWriteArrayList<>();
@@ -174,6 +176,11 @@ public final class CrossServerTeleportService implements Listener {
             cancelWarmupInternal(uuid, TeleportResult.FAILED, false);
         }
         activeWarmups.clear();
+        crossServerLandings.clear();
+        for (CompletableFuture<Boolean> f : pendingLandingChecks.values()) {
+            f.complete(Boolean.FALSE);
+        }
+        pendingLandingChecks.clear();
         for (CompletableFuture<Optional<ServerLocation>> f : pendingLocateQueries.values()) {
             f.complete(Optional.empty());
         }
@@ -398,6 +405,34 @@ public final class CrossServerTeleportService implements Listener {
         return activeWarmups.containsKey(playerUuid);
     }
 
+    /**
+     * 返回指定玩家是否正处于跨服传送票据查库期或落地迁移窗口期（用于避免临时登录世界覆盖原世界记录或误触发离开/普通入服逻辑）。
+     */
+    public boolean isCrossServerLanding(@NotNull UUID playerUuid) {
+        if (crossServerLandings.contains(playerUuid)) {
+            return true;
+        }
+        CompletableFuture<Boolean> check = pendingLandingChecks.get(playerUuid);
+        return check != null && !check.isDone();
+    }
+
+    /**
+     * 等待本次登录的跨服传送票据异步查库完成。
+     *
+     * @return 完成时为 {@code true} 表示已领取到跨服落地票据；{@code false} 表示本次为普通登录
+     */
+    @NotNull
+    public CompletableFuture<Boolean> awaitCrossServerLandingCheck(@NotNull UUID playerUuid) {
+        if (crossServerLandings.contains(playerUuid)) {
+            return CompletableFuture.completedFuture(Boolean.TRUE);
+        }
+        CompletableFuture<Boolean> check = pendingLandingChecks.get(playerUuid);
+        if (check != null) {
+            return check;
+        }
+        return CompletableFuture.completedFuture(Boolean.FALSE);
+    }
+
     public boolean cancelWarmup(@NotNull UUID playerUuid, @NotNull TeleportResult reason) {
         return cancelWarmupInternal(playerUuid, reason, true);
     }
@@ -449,7 +484,13 @@ public final class CrossServerTeleportService implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerQuit(PlayerQuitEvent event) {
-        cancelWarmup(event.getPlayer().getUniqueId(), TeleportResult.CANCELLED_QUIT);
+        UUID uuid = event.getPlayer().getUniqueId();
+        cancelWarmup(uuid, TeleportResult.CANCELLED_QUIT);
+        crossServerLandings.remove(uuid);
+        CompletableFuture<Boolean> pendingCheck = pendingLandingChecks.remove(uuid);
+        if (pendingCheck != null && !pendingCheck.isDone()) {
+            pendingCheck.complete(Boolean.FALSE);
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGH)
@@ -458,25 +499,42 @@ public final class CrossServerTeleportService implements Listener {
         UUID uuid = player.getUniqueId();
         String currentServer = configSupplier.get().serverId();
 
+        // 在同步 HIGH 阶段立即登记查库 Future，彻底消除慢速 MySQL 查询与 MONITOR 登录监听之间的竞态窗口
+        CompletableFuture<Boolean> checkFuture = new CompletableFuture<>();
+        CompletableFuture<Boolean> previous = pendingLandingChecks.put(uuid, checkFuture);
+        if (previous != null && !previous.isDone()) {
+            previous.complete(Boolean.FALSE);
+        }
+
         scheduler.runAsync(() -> {
             Optional<PendingTeleport> claimed;
             try {
                 claimed = storage.claimPendingTeleport(uuid, currentServer, System.currentTimeMillis());
             } catch (SQLException ex) {
                 logger.log(Level.SEVERE, "领取跨服传送票据失败: " + uuid, ex);
+                pendingLandingChecks.remove(uuid, checkFuture);
+                checkFuture.complete(Boolean.FALSE);
                 return;
             }
             if (claimed.isEmpty()) {
+                pendingLandingChecks.remove(uuid, checkFuture);
+                checkFuture.complete(Boolean.FALSE);
                 return;
             }
             PendingTeleport ticket = claimed.get();
+            crossServerLandings.add(uuid);
+            pendingLandingChecks.remove(uuid, checkFuture);
+            checkFuture.complete(Boolean.TRUE);
             // 延迟 2 tick 在玩家实体线程落地，确保客户端完成登录世界同步
             scheduler.runLater(player, () -> {
                 if (!player.isOnline()) {
+                    crossServerLandings.remove(uuid);
                     return;
                 }
                 boolean safeCheck = configSupplier.get().teleport().safeLocationCheck();
-                performLocalTeleport(player, ticket.destination(), safeCheck, ticket.reason(), false, true);
+                boolean silentLanding = isSilentCrossServerReason(ticket.reason());
+                performLocalTeleport(player, ticket.destination(), safeCheck, ticket.reason(), silentLanding, false, true)
+                        .whenComplete((res, err) -> crossServerLandings.remove(uuid));
             }, 2L);
         });
     }
@@ -499,7 +557,7 @@ public final class CrossServerTeleportService implements Listener {
                     return;
                 }
                 firePreHooks(player, ServerLocation.fromBukkit(cfg.serverId(), player.getLocation()), destination, options.reason());
-                performLocalTeleport(player, destination, safeCheck, options.reason(), options.silent(), false)
+                performLocalTeleport(player, destination, safeCheck, options.reason(), options.silent(), options.suppressSuccessMessage(), false)
                         .whenComplete((res, err) -> {
                             if (err != null) future.complete(TeleportResult.FAILED);
                             else future.complete(res);
@@ -533,7 +591,7 @@ public final class CrossServerTeleportService implements Listener {
                         future.complete(TeleportResult.CANCELLED_QUIT);
                         return;
                     }
-                    if (!options.silent()) {
+                    if (!options.silent() && !options.suppressSuccessMessage()) {
                         messages.send(player, "teleport.cross-server-transfer", destination.server());
                     }
                     boolean sent = crossServer.connectPlayer(player, destination.server());
@@ -550,6 +608,7 @@ public final class CrossServerTeleportService implements Listener {
             boolean safeCheck,
             @Nullable String reason,
             boolean silent,
+            boolean suppressSuccessMessage,
             boolean crossServerLanding
     ) {
         Location rawTarget = destination.toBukkitLocation();
@@ -562,7 +621,7 @@ public final class CrossServerTeleportService implements Listener {
 
         CompletableFuture<TeleportResult> future = new CompletableFuture<>();
         if (!safeCheck) {
-            dispatchAsyncTeleport(player, rawTarget, destination, reason, silent, crossServerLanding, future);
+            dispatchAsyncTeleport(player, rawTarget, destination, reason, silent, suppressSuccessMessage, crossServerLanding, future);
             return future;
         }
 
@@ -579,7 +638,7 @@ public final class CrossServerTeleportService implements Listener {
                 return;
             }
             ServerLocation finalDest = ServerLocation.fromBukkit(destination.server(), safe);
-            dispatchAsyncTeleport(player, safe, finalDest, reason, silent, crossServerLanding, future);
+            dispatchAsyncTeleport(player, safe, finalDest, reason, silent, suppressSuccessMessage, crossServerLanding, future);
         });
         return future;
     }
@@ -590,6 +649,7 @@ public final class CrossServerTeleportService implements Listener {
             ServerLocation finalDest,
             @Nullable String reason,
             boolean silent,
+            boolean suppressSuccessMessage,
             boolean crossServerLanding,
             CompletableFuture<TeleportResult> future
     ) {
@@ -605,12 +665,18 @@ public final class CrossServerTeleportService implements Listener {
                 firePostHooks(player, finalDest, reason);
                 if (!silent && player.isOnline()) {
                     CoreConfig.TeleportSettings tpCfg = configSupplier.get().teleport();
-                    messages.send(player, crossServerLanding ? "teleport.cross-server-landed" : "teleport.success");
+                    if (!suppressSuccessMessage) {
+                        messages.send(player, crossServerLanding ? "teleport.cross-server-landed" : "teleport.success");
+                    }
                     playConfiguredSound(player, tpCfg.sounds(), tpCfg.sounds().complete());
                 }
                 future.complete(TeleportResult.SUCCESS);
             });
         });
+    }
+
+    private static boolean isSilentCrossServerReason(@Nullable String reason) {
+        return "spawn:first-join".equals(reason) || "spawn:join".equals(reason);
     }
 
     /**

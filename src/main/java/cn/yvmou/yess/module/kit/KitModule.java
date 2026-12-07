@@ -234,7 +234,7 @@ public final class KitModule extends EssModule {
             sendPlain(sender, "list-header", kits.size());
             for (KitDefinition kit : kits) {
                 sendPlain(sender, "list-entry",
-                        kit.displayName(),
+                        formatKitDisplayName(kit),
                         kit.name(),
                         component(sender, "list-status-ready"),
                         kit.name());
@@ -257,7 +257,7 @@ public final class KitModule extends EssModule {
                 sendPlain(player, "list-header", kits.size());
                 for (KitDefinition kit : kits) {
                     Component status = buildStatusComponent(player, kit, claims.get(kit.name()), now);
-                    sendPlain(player, "list-entry", kit.displayName(), kit.name(), status, kit.name());
+                    sendPlain(player, "list-entry", formatKitDisplayName(kit), kit.name(), status, kit.name());
                 }
                 sendPlain(player, "list-footer");
             });
@@ -303,13 +303,13 @@ public final class KitModule extends EssModule {
             return;
         }
         if (!hasKitClaimPermission(player, kit)) {
-            send(player, "no-kit-permission", kit.displayName());
+            send(player, "no-kit-permission", formatKitDisplayName(kit));
             return;
         }
 
         List<ItemStack> items = KitItemSerializer.extractNonEmptyItems(KitItemSerializer.deserializeFromBase64(kit.itemsBlob()));
         if (items.isEmpty()) {
-            send(player, "empty-kit", kit.displayName());
+            send(player, "empty-kit", formatKitDisplayName(kit));
             return;
         }
 
@@ -324,7 +324,7 @@ public final class KitModule extends EssModule {
             if (rejectWhenFull) {
                 int emptySlots = countEmptyStorageSlots(player);
                 if (emptySlots < items.size()) {
-                    send(player, "inventory-full-reject", items.size(), kit.displayName());
+                    send(player, "inventory-full-reject", items.size(), formatKitDisplayName(kit));
                     return;
                 }
             }
@@ -339,7 +339,7 @@ public final class KitModule extends EssModule {
                 if (result.status() == KitRepository.ClaimStatus.MAX_CLAIMS_REACHED) {
                     mctx.runTask(player, () -> {
                         if (player.isOnline()) {
-                            send(player, "max-claims-reached", kit.displayName(), result.claimCount(), result.maxClaims());
+                            send(player, "max-claims-reached", formatKitDisplayName(kit), result.claimCount(), result.maxClaims());
                         }
                     });
                     return;
@@ -347,7 +347,7 @@ public final class KitModule extends EssModule {
                 if (result.status() == KitRepository.ClaimStatus.ON_COOLDOWN) {
                     mctx.runTask(player, () -> {
                         if (player.isOnline()) {
-                            send(player, "cooldown", kit.displayName(), PlayerProfile.formatPlaytime(result.remainingCooldownSeconds()));
+                            send(player, "cooldown", formatKitDisplayName(kit), PlayerProfile.formatPlaytime(result.remainingCooldownSeconds()));
                         }
                     });
                     return;
@@ -365,7 +365,7 @@ public final class KitModule extends EssModule {
                         return;
                     }
                     boolean dropped = deliverItemsOnEntityThread(player, items);
-                    send(player, dropped ? "claimed-dropped" : "claimed", kit.displayName());
+                    send(player, dropped ? "claimed-dropped" : "claimed", formatKitDisplayName(kit));
                 });
             });
         });
@@ -389,7 +389,7 @@ public final class KitModule extends EssModule {
         int rows = Math.max(1, Math.min(6, moduleConfig().getInt("gui.rows", 6)));
         Component title = ComponentFormatter.format(
                 moduleConfig().getString("gui.preview-title", "<dark_aqua>礼包预览：<white>{0}</white>"),
-                kit.displayName()
+                formatKitDisplayName(kit)
         );
         ItemStack[] items = KitItemSerializer.deserializeFromBase64(kit.itemsBlob());
 
@@ -506,7 +506,7 @@ public final class KitModule extends EssModule {
         }
         List<ItemStack> items = KitItemSerializer.extractNonEmptyItems(KitItemSerializer.deserializeFromBase64(kit.itemsBlob()));
         if (items.isEmpty()) {
-            send(sender, "empty-kit", kit.displayName());
+            send(sender, "empty-kit", formatKitDisplayName(kit));
             return;
         }
         requireContext().runTask(target, () -> {
@@ -514,8 +514,9 @@ public final class KitModule extends EssModule {
                 return;
             }
             deliverItemsOnEntityThread(target, items);
-            send(sender, "given-sender", target.getName(), kit.displayName());
-            send(target, "given-target", sender.getName(), kit.displayName());
+            Component kitDisplay = formatKitDisplayName(kit);
+            send(sender, "given-sender", target.getName(), kitDisplay);
+            send(target, "given-target", sender.getName(), kitDisplay);
         });
     }
 
@@ -542,7 +543,7 @@ public final class KitModule extends EssModule {
                 return;
             }
             broadcastReload();
-            send(sender, "cooldown-updated", updated.displayName(), seconds);
+            send(sender, "cooldown-updated", formatKitDisplayName(updated), seconds);
         });
     }
 
@@ -569,7 +570,7 @@ public final class KitModule extends EssModule {
                 return;
             }
             broadcastReload();
-            send(sender, "max-claims-updated", updated.displayName(), count);
+            send(sender, "max-claims-updated", formatKitDisplayName(updated), count);
         });
     }
 
@@ -592,7 +593,7 @@ public final class KitModule extends EssModule {
                 return;
             }
             broadcastReload();
-            send(sender, "first-join-updated", updated.displayName(), enabled);
+            send(sender, "first-join-updated", formatKitDisplayName(updated), enabled);
         });
     }
 
@@ -602,7 +603,7 @@ public final class KitModule extends EssModule {
         int rows = Math.max(1, Math.min(6, moduleConfig().getInt("gui.rows", 6)));
         Component title = ComponentFormatter.format(
                 moduleConfig().getString("gui.editor-title", "<dark_green>编辑礼包：<white>{0}</white>"),
-                kit.displayName()
+                formatKitDisplayName(kit)
         );
         KitGuiHolders.KitEditorHolder holder = new KitGuiHolders.KitEditorHolder(kit.name(), player.getUniqueId());
         Inventory inv = Bukkit.createInventory(holder, rows * 9, title);
@@ -666,7 +667,7 @@ public final class KitModule extends EssModule {
                             return;
                         }
                         deliverItemsOnEntityThread(player, items);
-                        send(player, "first-join-granted", kit.displayName());
+                        send(player, "first-join-granted", formatKitDisplayName(kit));
                     });
                 });
             }
@@ -717,6 +718,11 @@ public final class KitModule extends EssModule {
         }
         out.sort(String.CASE_INSENSITIVE_ORDER);
         return out;
+    }
+
+    @NotNull
+    private static Component formatKitDisplayName(@NotNull KitDefinition kit) {
+        return ComponentFormatter.format(kit.displayName());
     }
 
     private static void fillInventorySafely(@NotNull Inventory inv, @NotNull ItemStack[] items) {
@@ -804,7 +810,7 @@ public final class KitModule extends EssModule {
                     if (ctx != null) {
                         ctx.runTask(p, () -> {
                             if (p.isOnline()) {
-                                send(p, "saved", updated.displayName(), nonEmptyCount);
+                                send(p, "saved", formatKitDisplayName(updated), nonEmptyCount);
                             }
                         });
                     }

@@ -289,7 +289,7 @@ public final class TeleportModule extends EssModule implements Listener {
             sendCore(player, "teleport.cross-server-unavailable", target.server());
             return;
         }
-        teleportService().teleportToPlayer(player, target.uuid(), TeleportOptions.instant("tp"))
+        teleportService().teleportToPlayer(player, target.uuid(), TeleportOptions.instant("tp", true))
                 .whenComplete((res, err) -> {
                     if (err == null && (res == CrossServerTeleportService.TeleportResult.SUCCESS
                             || res == CrossServerTeleportService.TeleportResult.TRANSFERRED_CROSS_SERVER)) {
@@ -328,7 +328,7 @@ public final class TeleportModule extends EssModule implements Listener {
                 sendCore(sender, "teleport.cross-server-unavailable", dest.server());
                 return;
             }
-            teleportService().teleportToPlayer(localSubject, dest.uuid(), TeleportOptions.instant("tp:others"))
+            teleportService().teleportToPlayer(localSubject, dest.uuid(), TeleportOptions.instant("tp:others", localSubject.equals(sender)))
                     .whenComplete((res, err) -> {
                         if (err == null && (res == CrossServerTeleportService.TeleportResult.SUCCESS
                                 || res == CrossServerTeleportService.TeleportResult.TRANSFERRED_CROSS_SERVER)) {
@@ -393,7 +393,7 @@ public final class TeleportModule extends EssModule implements Listener {
             ServerLocation actorLoc = ServerLocation.fromBukkit(serverId(), actor.getLocation());
             if (target.localPlayer() != null) {
                 Player localTarget = target.localPlayer();
-                teleportService().teleport(localTarget, actorLoc, TeleportOptions.instant("tphere"))
+                teleportService().teleport(localTarget, actorLoc, TeleportOptions.instant("tphere", true))
                         .whenComplete((res, err) -> {
                             if (err == null && (res == CrossServerTeleportService.TeleportResult.SUCCESS
                                     || res == CrossServerTeleportService.TeleportResult.TRANSFERRED_CROSS_SERVER)) {
@@ -460,6 +460,7 @@ public final class TeleportModule extends EssModule implements Listener {
                     .warmupSeconds(0)
                     .bypassWarmup(true)
                     .safeLocation(safeCheck)
+                    .suppressSuccessMessage(true)
                     .reason("tppos")
                     .build();
             teleportService().teleport(player, dest, opts).whenComplete((res, err) -> {
@@ -501,6 +502,7 @@ public final class TeleportModule extends EssModule implements Listener {
                     .warmupSeconds(0)
                     .bypassWarmup(true)
                     .safeLocation(false)
+                    .suppressSuccessMessage(true)
                     .reason("top")
                     .build();
             teleportService().teleport(player, dest, opts).whenComplete((res, err) -> {
@@ -733,6 +735,7 @@ public final class TeleportModule extends EssModule implements Listener {
                             .cancelOnDamage(cancelDamage)
                             .safeLocation(false)
                             .bypassWarmup(bypassWarmup)
+                            .suppressSuccessMessage(true)
                             .reason("rtp")
                             .build();
 
@@ -766,10 +769,14 @@ public final class TeleportModule extends EssModule implements Listener {
             if (!target.isOnline()) {
                 return;
             }
-            if ("tphere".equalsIgnoreCase(reason)) {
-                send(target, "tphere.target-notified", actorName);
-            }
-            teleportService().teleport(target, dest, TeleportOptions.instant(reason));
+            boolean isTpHere = "tphere".equalsIgnoreCase(reason);
+            teleportService().teleport(target, dest, TeleportOptions.instant(reason, isTpHere))
+                    .whenComplete((res, err) -> {
+                        if (isTpHere && err == null && (res == CrossServerTeleportService.TeleportResult.SUCCESS
+                                || res == CrossServerTeleportService.TeleportResult.TRANSFERRED_CROSS_SERVER)) {
+                            notifySenderSafe(target, "tphere.target-notified", actorName);
+                        }
+                    });
         });
     }
 

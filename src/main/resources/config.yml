@@ -2,7 +2,7 @@
 # YEss 核心配置文件
 # ==============================================================================
 # 设计原则：
-#   1. 高度模块化，全部 18 个功能模块默认关闭（false），不会抢占任何其他插件的命令与监听。
+#   1. 高度模块化，全部 19 个功能模块默认关闭（false），不会抢占任何其他插件的命令与监听。
 #   2. 每个模块首次启用时，会在 plugins/YEss/modules/<模块ID>.yml 自动释放独立配置与自包含消息。
 #   3. 全面支持 Paper / Folia / Canvas 区域多线程、SQLite / MySQL 双存储、以及多模式跨服同步。
 # ==============================================================================
@@ -138,6 +138,7 @@ modules:
   warp: false              # 公共地标（/setwarp /warp /delwarp /warps，跨服地标）
   tpa: false               # 传送请求（/tpa /tpahere /tpaccept /tpdeny /tptoggle，跨服请求）
   teleport: false          # 传送工具（/tp /tphere /tppos /top /back /rtp 等）
+  world: false             # 世界管理（/world /worlds，跨服世界传送、上次位置记忆、进出动作链、世界规则与 GUI）
 
   # ===== 实用工具组 (UtilityModuleGroup) =====
   workbench: false         # 便携工作台与功能容器（/craft /ec /anvil /smithing /stonecutter /loom /grindstone /cartography /trash）

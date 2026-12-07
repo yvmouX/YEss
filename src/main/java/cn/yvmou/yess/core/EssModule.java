@@ -49,7 +49,7 @@ import java.util.logging.Level;
 /**
  * YEss 功能模块统一基类（继承自 YLib {@link PluginModule}）。
  * <p>
- * 面向 18 个官方模块提供开箱即用的标准化契约：
+ * 面向 19 个官方模块提供开箱即用的标准化契约：
  * <ol>
  *     <li><b>独立配置与自包含消息</b>：自动释放并加载 {@code plugins/YEss/modules/<id>.yml}，
  *         模块专属提示置于该文件的 {@code messages:} 节点下，彻底杜绝多模块争抢全局语言文件。</li>

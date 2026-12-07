@@ -14,6 +14,7 @@ public final class TeleportOptions {
     private final Boolean safeLocation;
     private final boolean bypassWarmup;
     private final boolean silent;
+    private final boolean suppressSuccessMessage;
     private final String reason;
 
     private TeleportOptions(Builder b) {
@@ -23,6 +24,7 @@ public final class TeleportOptions {
         this.safeLocation = b.safeLocation;
         this.bypassWarmup = b.bypassWarmup;
         this.silent = b.silent;
+        this.suppressSuccessMessage = b.suppressSuccessMessage;
         this.reason = b.reason;
     }
 
@@ -33,7 +35,17 @@ public final class TeleportOptions {
 
     @NotNull
     public static TeleportOptions instant(@Nullable String reason) {
-        return new Builder().warmupSeconds(0).bypassWarmup(true).reason(reason).build();
+        return instant(reason, false);
+    }
+
+    @NotNull
+    public static TeleportOptions instant(@Nullable String reason, boolean suppressSuccessMessage) {
+        return new Builder()
+                .warmupSeconds(0)
+                .bypassWarmup(true)
+                .suppressSuccessMessage(suppressSuccessMessage)
+                .reason(reason)
+                .build();
     }
 
     @NotNull
@@ -69,6 +81,10 @@ public final class TeleportOptions {
         return silent;
     }
 
+    public boolean suppressSuccessMessage() {
+        return suppressSuccessMessage;
+    }
+
     @Nullable
     public String reason() {
         return reason;
@@ -81,6 +97,7 @@ public final class TeleportOptions {
         private Boolean safeLocation;
         private boolean bypassWarmup;
         private boolean silent;
+        private boolean suppressSuccessMessage;
         private String reason;
 
         @NotNull
@@ -116,6 +133,12 @@ public final class TeleportOptions {
         @NotNull
         public Builder silent(boolean silent) {
             this.silent = silent;
+            return this;
+        }
+
+        @NotNull
+        public Builder suppressSuccessMessage(boolean suppressSuccessMessage) {
+            this.suppressSuccessMessage = suppressSuccessMessage;
             return this;
         }
 

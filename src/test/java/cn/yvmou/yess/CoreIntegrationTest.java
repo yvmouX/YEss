@@ -434,6 +434,31 @@ class CoreIntegrationTest {
         scheduler.tick(45);
         assertEquals(CrossServerTeleportService.TeleportResult.SUCCESS, mutedFuture.get());
         assertTrue(mutedPlayer.getHeardSounds().isEmpty(), "No sounds should play when teleport.sounds.enabled=false");
+
+        // 7. suppressSuccessMessage(true)：正常读条与播放完成音效，但不发送核心「传送成功！」消息
+        plugin.getConfig().set("teleport.sounds.enabled", true);
+        plugin.saveConfig();
+        plugin.reloadCore();
+        PlayerMock customMsgPlayer = server.addPlayer("WarmupSuppressedSuccess");
+        customMsgPlayer.teleport(new Location(world, 0.5, 64.0, 0.5));
+        CompletableFuture<CrossServerTeleportService.TeleportResult> suppressedFuture = plugin.teleportService().teleport(
+                customMsgPlayer, dest, TeleportOptions.builder().warmupSeconds(2).suppressSuccessMessage(true).build()
+        );
+        scheduler.tick(45);
+        assertEquals(CrossServerTeleportService.TeleportResult.SUCCESS, suppressedFuture.get());
+        assertEquals(2L, countHeardSound(customMsgPlayer, "block.note_block.banjo"),
+                "suppressSuccessMessage must preserve warmup tick sounds");
+        assertEquals(1L, countHeardSound(customMsgPlayer, "entity.enderman.teleport"),
+                "suppressSuccessMessage must still play complete sound");
+        List<String> suppressedLines = new ArrayList<>();
+        String sLine;
+        while ((sLine = nextPlain(customMsgPlayer)) != null) {
+            suppressedLines.add(sLine);
+        }
+        assertTrue(suppressedLines.stream().anyMatch(s -> s.contains("正在准备传送")),
+                "suppressSuccessMessage should keep warmup-start message, got: " + suppressedLines);
+        assertTrue(suppressedLines.stream().noneMatch(s -> s.contains("传送成功")),
+                "suppressSuccessMessage must suppress core teleport.success message, got: " + suppressedLines);
     }
 
     private static long countHeardSound(PlayerMock player, String soundKey) {

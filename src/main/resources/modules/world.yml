@@ -1,0 +1,191 @@
+# ==============================================================================
+# YEss 模块配置：world（跨服多世界管理）
+# ==============================================================================
+# 支持：
+#   1. 本服与跨服世界传送（/world <世界名|别名|server:world> [--spawn]）
+#   2. 玩家离开世界自动记录精准上次位置（下次进入默认回到上次位置，--spawn 强制回世界出生点）
+#   3. 全网世界目录自动心跳同步与可视化箱子 GUI 导航菜单（/world gui /worlds）
+#   4. 进入 / 首次进入 / 离开世界动作链（[delay:<ticks>] [console] [player] [message] [actionbar] [title] [sound]）
+#   5. 分世界规则控制（准入权限、强制游戏模式、禁飞、禁用命令、禁 PvP、禁饥饿、禁伤害）
+# ==============================================================================
+
+# 未填写世界描述时的默认展示文本
+default-description: "可探索世界"
+
+# 是否在 /world setspawn 时同步更新原版 World#setSpawnLocation
+sync-vanilla-world-spawn: false
+
+# 永不记录上次离开位置的世界黑名单（例如登录大厅、小游戏临时副本）
+last-location-blacklist: []
+
+# 跨服世界目录同步参数
+cross-server:
+  # 是否向群组服广播本服世界清单并接收其他子服目录
+  catalog-sync-enabled: true
+  # 周期同步间隔（秒，最小 5）
+  catalog-sync-interval-seconds: 30
+  # 远端子服世界目录过期超时（秒）
+  catalog-timeout-seconds: 90
+  # 冷启动未同步目标世界出生点时，跨服按需解析的最大等待时间（毫秒）
+  resolve-timeout-ms: 3000
+
+# 世界级规则附加行为
+rules:
+  # 禁止飞行（allow-fly: false）时，是否对创造模式与旁观模式自动放行
+  allow-fly-bypass-creative: true
+  # 玩家正常登录本服时，是否也触发所在世界的 on-enter / on-first-enter 动作链
+  trigger-enter-on-join: true
+  # 玩家离线退出服务器时，是否触发当前世界的 on-leave 动作链
+  trigger-leave-on-quit: false
+  # 禁 PvP 世界中是否同时拦截驯服宠物攻击其他玩家
+  protect-pets-in-no-pvp: true
+  # 规则拦截提示防刷屏冷却（秒）
+  notify-cooldown-seconds: 2
+
+# 可视化箱子 GUI 菜单配置（/world gui）
+gui:
+  # /worlds（/worldlist）是否直接打开 GUI 菜单（false 表示输出可点击文本列表）
+  open-on-worlds-command: false
+  # 菜单标题（{0}=当前页，{1}=总页数）
+  title: "<dark_gray>✦ <gradient:#38BDF8:#818CF8><bold>跨服世界导航</bold></gradient> <gray>({0}/{1})"
+  # 箱子行数（1~6；>=2 时最底行为翻页/关闭导航栏）
+  rows: 4
+  # 底部导航栏背景填充材质（填 AIR 或 NONE 不填充）
+  filler-material: "GRAY_STAINED_GLASS_PANE"
+  # 上一页 / 下一页 / 关闭按钮材质
+  prev-page-material: "ARROW"
+  next-page-material: "ARROW"
+  close-material: "BARRIER"
+
+# PlaceholderAPI 占位符返回值定制（%yess_world_has_lastpos_<target>%）
+papi:
+  has-lastpos-true: "true"
+  has-lastpos-false: "false"
+
+# ------------------------------------------------------------------------------
+# 全局世界默认规则（所有未在下方 worlds 节点覆写的世界均继承此配置）
+# ------------------------------------------------------------------------------
+defaults:
+  # 是否记录玩家在该世界的上次位置，并在下次 /world 传送时优先回到上次位置
+  remember-last-location: true
+  # 是否要求准入权限 yess.world.access.<世界名或别名>（或 yess.world.access.*）
+  require-permission: false
+  # 进入世界后强制切换的游戏模式（NONE 表示不干预；可选 SURVIVAL / CREATIVE / ADVENTURE / SPECTATOR）
+  forced-gamemode: "NONE"
+  # 飞行控制（NONE 表示不干预；true=进入允许飞行；false=禁止飞行并关闭当前飞行）
+  allow-fly: "NONE"
+  # PvP 控制（NONE 或 true=允许 PvP；false=禁止玩家互打与有害药水）
+  pvp: "NONE"
+  # 是否关闭饥饿消耗
+  disable-hunger: false
+  # 是否关闭所有玩家伤害（无敌保护）
+  disable-damage: false
+  # 本世界禁止玩家执行的命令列表（不含斜杠，自动拦截 plugin:cmd 绕过，yess.world.bypass.commands 跳过）
+  blocked-commands: []
+  # 每次进入世界执行的动作链（可用变量：%player% %uuid% %world% %world_alias% %server% %from_world% 及 PAPI）
+  # 支持前缀：[delay:<ticks>] [console] [player] [message] [actionbar] [title] [sound]
+  on-enter: []
+  # 玩家全网首次进入该世界时额外执行的动作链（写入 world_visits 跨服去重）
+  on-first-enter: []
+  # 离开世界时执行的动作链
+  on-leave: []
+  # 传送预热与冷却默认参数（与核心 teleport 配置衔接）
+  teleport:
+    warmup-seconds: 0
+    cooldown-seconds: 3
+    cancel-on-move: true
+    cancel-on-damage: true
+    safe-location: true
+
+# ------------------------------------------------------------------------------
+# 单世界精细覆写与跨服别名映射示例
+# ------------------------------------------------------------------------------
+# 说明：
+#   - 键名默认对应本地世界名；也可填写 server: "<远端server-id>" 与 world: "<远端世界名>"
+#     将友好别名直接映射到其他子服的指定世界（支持跨服直接 /world <别名> 精准切服落地）。
+# ------------------------------------------------------------------------------
+worlds:
+  world:
+    alias: "main"
+    display-name: "<green>主世界"
+    description: "生存主世界，建造家园与开启冒险"
+    icon: "GRASS_BLOCK"
+    remember-last-location: true
+
+  world_nether:
+    alias: "nether"
+    display-name: "<red>下界"
+    description: "炽热危险的熔岩维度"
+    icon: "NETHERRACK"
+    remember-last-location: true
+
+  world_the_end:
+    alias: "end"
+    display-name: "<light_purple>末地"
+    description: "漂浮于虚空的末影维度"
+    icon: "END_STONE"
+    remember-last-location: true
+
+  # 跨服世界别名映射示例（默认 enabled: false，不会在单服环境下显示）
+  # resource_hub:
+  #   enabled: false
+  #   server: "resource-1"
+  #   world: "world"
+  #   alias: "resource"
+  #   display-name: "<gold>资源世界"
+  #   description: "跨服资源采集世界，定期重置"
+  #   icon: "DIAMOND_PICKAXE"
+  #   remember-last-location: true
+  #   require-permission: false
+  #   forced-gamemode: "SURVIVAL"
+  #   allow-fly: false
+  #   pvp: false
+  #   disable-hunger: false
+  #   disable-damage: false
+  #   blocked-commands:
+  #     - "sethome"
+  #   on-first-enter:
+  #     - "[message] <green>欢迎首次来到 %world_alias%！"
+  #     - "[title] <gold>资源世界|<gray>尽情采集吧！|10|40|10"
+  #     - "[sound] entity.player.levelup 1.0 1.2"
+  #   on-enter:
+  #     - "[actionbar] <aqua>当前所在：%world_alias%"
+  #     - "[delay:20]"
+  #     - "[console] title %player% actionbar {\"text\":\"祝你满载而归\"}"
+
+# ------------------------------------------------------------------------------
+# 模块专属提示消息（MiniMessage 格式；省略 prefix 自动继承核心前缀；留空 "" 静默跳过）
+# ------------------------------------------------------------------------------
+messages:
+  not-found: "<red>未找到目标世界或别名：<white>{0}</white>。"
+  world-unreachable: "<red>跨服世界 <white>{0}</white> 当前暂不可达或尚未完成启动同步，请稍后再试。"
+  no-worlds: "<yellow>当前没有可供访问的世界。"
+  no-world-permission: "<red>你没有权限进入世界 <white>{0}</white>（需要权限 <yellow>yess.world.access.{1}</yellow>）。"
+  cooldown: "<red>世界传送冷却中，请等待 <yellow>{0}</yellow> 秒后再试。"
+  setspawn-success: "<green>已设置世界 <aqua>{0}</aqua> 的独立出生点：<gray>{1}</gray>"
+  teleported-lastpos: "<green>已传送至世界 <aqua>{0}</aqua>（回到上次离开位置）。"
+  teleported-spawn: "<green>已传送至世界 <aqua>{0}</aqua> 的出生点。"
+  teleported-cross-lastpos: "<gray>正在跨服前往 <aqua>{0}</aqua> 的世界 <white>{1}</white>（落地至上次离开位置）..."
+  teleported-cross-spawn: "<gray>正在跨服前往 <aqua>{0}</aqua> 的世界 <white>{1}</white>（落地至世界出生点）..."
+  teleported-other-sender: "<green>已将玩家 <white>{0}</white> 传送至世界 <aqua>{1}</aqua>。"
+  teleported-other-target: "<gray>你已被管理员 <white>{0}</white> 传送至世界 <aqua>{1}</aqua>。"
+  lastpos-show-self: "<gray>你在 <aqua>{0}</aqua> 的上次位置：<white>{1}</white>"
+  lastpos-show-other: "<gray>玩家 <white>{0}</white> 在 <aqua>{1}</aqua> 的上次位置：<white>{2}</white>"
+  lastpos-empty-self: "<yellow>你在世界 <white>{0}</white> 暂无历史位置记录。"
+  lastpos-empty-other: "<yellow>玩家 <white>{0}</white> 在世界 <white>{1}</white> 暂无历史位置记录。"
+  clearpos-one-self: "<green>已清除你在世界 <aqua>{0}</aqua> 的上次位置记录。"
+  clearpos-one-other: "<green>已清除玩家 <white>{0}</white> 在世界 <aqua>{1}</aqua> 的上次位置记录。"
+  clearpos-all-self: "<green>已清除你全部世界的上次位置记录（共 <white>{0}</white> 条）。"
+  clearpos-all-other: "<green>已清除玩家 <white>{0}</white> 全部世界的上次位置记录（共 <white>{1}</white> 条）。"
+  fly-disabled: "<red>世界 <white>{0}</white> 禁止飞行。"
+  command-blocked: "<red>世界 <white>{0}</white> 禁止执行命令 <yellow>{1}</yellow>。"
+  pvp-disabled: "<red>世界 <white>{0}</white> 已关闭 PvP 保护。"
+  help-header: "<dark_gray>========== <gradient:#38BDF8:#818CF8><bold>YEss 世界管理帮助</bold></gradient> <dark_gray>=========="
+  help-line: "<gray>• <aqua>{0}</aqua> <dark_gray>- <white>{1}</white>"
+  help-footer: "<dark_gray>========================================="
+  list-header: "<dark_gray>========== <gradient:#38BDF8:#818CF8><bold>可用世界列表 ({0})</bold></gradient> <dark_gray>=========="
+  list-entry: "<gray>• <click:run_command:'{6}'><hover:show_text:'点击传送到 {0} ({1}:{2})'><aqua><bold>{0}</bold></aqua> <green>[传送]</green></hover></click> <dark_gray>[<gray>{4}</gray>] <dark_gray>(<gray>{1}:{2}</gray> · <green>{3}人</green>) <dark_gray>- <white>{5}</white>"
+  list-footer: "<dark_gray>========================================="
+  info-header: "<dark_gray>========== <aqua>世界详情：{0} ({1}:{2})</aqua> <dark_gray>=========="
+  info-line: "<gray>{0}：<white>{1}</white>"
+  info-footer: "<dark_gray>========================================="

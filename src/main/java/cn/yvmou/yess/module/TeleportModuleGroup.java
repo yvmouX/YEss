@@ -7,13 +7,14 @@ import cn.yvmou.yess.module.spawn.SpawnModule;
 import cn.yvmou.yess.module.teleport.TeleportModule;
 import cn.yvmou.yess.module.tpa.TpaModule;
 import cn.yvmou.yess.module.warp.WarpModule;
+import cn.yvmou.yess.module.world.WorldModule;
 import org.jetbrains.annotations.NotNull;
 
 /**
  * 传送与位置功能组模块注册器。
  * <p>
- * 负责注册以下 5 个官方模块：
- * {@code spawn}, {@code home}, {@code warp}, {@code tpa}, {@code teleport}
+ * 负责注册以下 6 个官方模块：
+ * {@code spawn}, {@code home}, {@code warp}, {@code tpa}, {@code teleport}, {@code world}
  * </p>
  */
 public final class TeleportModuleGroup implements ModuleGroup {
@@ -31,5 +32,6 @@ public final class TeleportModuleGroup implements ModuleGroup {
         moduleManager.register(new WarpModule(plugin));
         moduleManager.register(new TpaModule(plugin));
         moduleManager.register(new TeleportModule(plugin));
+        moduleManager.register(new WorldModule(plugin));
     }
 }

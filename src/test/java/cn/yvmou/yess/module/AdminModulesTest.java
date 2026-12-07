@@ -585,6 +585,20 @@ class AdminModulesTest {
                       y: 70.0
                       z: 50.5
                     cooldown-seconds: 5
+                  - id: "test_tp_msg"
+                    enabled: true
+                    world: "world"
+                    min: { x: 20, y: 64, z: 20 }
+                    max: { x: 22, y: 66, z: 22 }
+                    action: "TELEPORT"
+                    destination:
+                      server: "survival-1"
+                      world: "world"
+                      x: 60.5
+                      y: 70.0
+                      z: 60.5
+                    cooldown-seconds: 5
+                    message: "<aqua>欢迎通过传送门前往竞技场！"
                 vanilla-portals:
                   enabled: true
                   notify-cooldown-seconds: 1
@@ -595,7 +609,7 @@ class AdminModulesTest {
                 """;
         Files.writeString(portalMod.getConfigFile().toPath(), customYaml, StandardCharsets.UTF_8);
         assertTrue(plugin.reloadSingleModule(ModuleIds.PORTAL_REGION));
-        assertEquals(1, portalMod.getLoadedRegions().size());
+        assertEquals(2, portalMod.getLoadedRegions().size());
 
         World world = server.addSimpleWorld("world");
         PlayerMock player = server.addPlayer("Runner");
@@ -607,11 +621,32 @@ class AdminModulesTest {
         server.getPluginManager().callEvent(new PlayerMoveEvent(player, outside, sameBlockTurn));
         assertEquals(5.5, player.getLocation().getX(), 1e-6);
 
-        // 2. 步入 AABB 区域触发安全传送到 (50.5, 70.0, 50.5)
+        // 2. 步入无自定义 message 的 AABB 区域 -> 仅收到 1 条核心「传送成功！」
+        drainMessages(player);
         Location inside = new Location(world, 11.2, 65.0, 11.2);
         server.getPluginManager().callEvent(new PlayerMoveEvent(player, outside, inside));
         assertEquals(50.5, player.getLocation().getX(), 1e-6);
         assertEquals(70.0, player.getLocation().getY(), 1e-6);
+        List<String> defaultPortalMsgs = new ArrayList<>();
+        Component pm;
+        while ((pm = player.nextComponentMessage()) != null) {
+            defaultPortalMsgs.add(PLAIN.serialize(pm));
+        }
+        assertEquals(1, defaultPortalMsgs.size(), "Portal without custom message should send 1 core success msg: " + defaultPortalMsgs);
+        assertTrue(defaultPortalMsgs.get(0).contains("传送成功"));
+
+        // 2b. 步入带自定义 message 的 AABB 区域 -> 仅收到 1 条自定义消息（绝不叠发「传送成功！」）
+        Location outside2 = new Location(world, 18.5, 65.0, 18.5);
+        Location inside2 = new Location(world, 21.2, 65.0, 21.2);
+        server.getPluginManager().callEvent(new PlayerMoveEvent(player, outside2, inside2));
+        assertEquals(60.5, player.getLocation().getX(), 1e-6);
+        List<String> customPortalMsgs = new ArrayList<>();
+        while ((pm = player.nextComponentMessage()) != null) {
+            customPortalMsgs.add(PLAIN.serialize(pm));
+        }
+        assertEquals(1, customPortalMsgs.size(), "Portal with custom message must send exactly 1 message: " + customPortalMsgs);
+        assertTrue(customPortalMsgs.get(0).contains("欢迎通过传送门前往竞技场"));
+        assertFalse(customPortalMsgs.get(0).contains("传送成功"));
 
         // 3. 原版下界门在 world 中被禁用；拥有 yess.portal.bypass 后放行
         PlayerPortalEvent blockedPortal = new PlayerPortalEvent(

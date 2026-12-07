@@ -2,7 +2,7 @@
 
 > 返回总览：[README.md](../../README.md) | 架构与开发：[architecture.md](../architecture.md) | 存储与跨服：[storage-and-cross-server.md](../storage-and-cross-server.md)
 
-YEss v2.0.0 共提供 **18 个独立可选模块**，按 4 大功能域分组注册。**所有模块在默认配置中均为 `false`（关闭状态）**，关闭时零命令注册、零监听开销、零数据库建表、零 PAPI 污染。
+YEss v2.0.0 共提供 **19 个独立可选模块**，按 4 大功能域分组注册。**所有模块在默认配置中均为 `false`（关闭状态）**，关闭时零命令注册、零监听开销、零数据库建表、零 PAPI 污染。
 
 ---
 
@@ -16,17 +16,17 @@ YEss v2.0.0 共提供 **18 个独立可选模块**，按 4 大功能域分组注
 - **方式二（手动编辑配置）**：
   在 `plugins/YEss/config.yml` 的 `modules:` 节点下将对应 `<模块ID>` 设为 `true`，执行 `/yess reload`。
 - **查看与热重载**：
-  - `/yess module list`：查看全部 18 个模块当前状态。
+  - `/yess module list`：查看全部 19 个模块当前状态。
   - `/yess module info <模块ID>`：查看该模块已注册的命令、配置文件路径与运行统计。
   - `/yess reload <模块ID>`：修改 `modules/<模块ID>.yml`（含 `features.*` 子开关）后实时生效。
 
 ---
 
-## 2. 全部 18 个模块能力总矩阵
+## 2. 全部 19 个模块能力总矩阵
 
 ### 第一组：传送与位置组（`TeleportModuleGroup`）
 
-> 传送组 5 个模块共享核心 `config.yml` 中 `teleport.warmup-display`（支持 `ACTION_BAR` / `TITLE` / `SUBTITLE` / `CHAT` / `NONE` 五种每秒倒计时视觉模式）与 `teleport.sounds.*`（`warmup-tick` / `complete` / `cancelled` / `tpa-request` 全套音效）。
+> 传送组 6 个模块共享核心 `config.yml` 中 `teleport.warmup-display`（支持 `ACTION_BAR` / `TITLE` / `SUBTITLE` / `CHAT` / `NONE` 五种每秒倒计时视觉模式）与 `teleport.sounds.*`（`warmup-tick` / `complete` / `cancelled` / `tpa-request` 全套音效）。
 
 | 模块 ID | 中文名 | 子开关 | 核心命令 | 独立数据表 / KV | 跨服同步能力 | PlaceholderAPI 变量 | 文档 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -35,6 +35,7 @@ YEss v2.0.0 共提供 **18 个独立可选模块**，按 4 大功能域分组注
 | `warp` | 公共地标 | — | `/setwarp` `/warp` `/delwarp` `/warps` | `{prefix}warps` | 跨服直传地标、增删同步、跨服拉送他人 | 无（可用核心变量） | [warp.md](warp.md) |
 | `tpa` | 传送请求 | — | `/tpa` `/tpahere` `/tpaccept` `/tpdeny` `/tptoggle` | `player_kv(tpa)` | 全网跨服发起/点击接受/拒绝、跨服免打扰同步 | `%yess_tptoggle%` | [tpa.md](tpa.md) |
 | `teleport` | 通用传送工具 | 6 项 `features.*` | `/tp` `/tphere` `/tppos` `/top` `/back` `/rtp` | `{prefix}back_locations` | 跨服 `/tp` `/tphere`、跨服 `/back` 同步 | 无（可用核心变量） | [teleport.md](teleport.md) |
+| `world` | 世界管理 | — | `/world`（`wtp`）<br>`/worlds`（`worldlist`） | `{prefix}world_last_locations`<br>`{prefix}world_spawns`<br>`{prefix}world_visits` | 全网世界目录同步、跨服世界传送与上次位置记忆、独立出生点同步、跨服拉送与冷启动按需解析 | `%yess_world_alias%`<br>`%yess_world_players_<target>%`<br>`%yess_world_has_lastpos_<target>%` | [world.md](world.md) |
 
 ### 第二组：实用工具组（`UtilityModuleGroup`）
 
@@ -75,8 +76,8 @@ YEss 的「默认全关闭 + 模块级隔离 + 复合模块子开关」专为已
 若你的服务器已安装上述专项插件，仅希望用 YEss 补齐**便携工作站、发光/夜视/实用便利、跨服礼包、跨服小队、木牌扩展、区域传送门与档案统计**，推荐配置如下：
 
 1. **`config.yml` 开启模块**：
-   - **保持关闭（避让专项插件）**：`spawn`、`home`、`warp`、`tpa`（由 HuskHomes 负责）、`chat`、`private-message`（由 CarbonChat 负责）、`afk`（由专业 AFK 插件负责）。
-   - **推荐开启**：`workbench`、`player-utility`、`player-info`、`kit`、`team`、`sign-ext`、`portal-region`、`announcement`（按需）、`moderation`（按需）。
+   - **保持关闭（避让专项插件）**：`spawn`、`home`、`warp`、`tpa`（由 HuskHomes 负责）、`chat`、`private-message`（由 CarbonChat 负责）、`afk`（由专业 AFK 插件负责）；若已使用 `Worlds` 独占 `/world` 命令可保持 `world: false`（或通过根目录 `commands.yml` 分流别名）。
+   - **推荐开启**：`workbench`、`player-utility`、`player-info`、`kit`、`team`、`sign-ext`、`portal-region`、`world`（与 `Multiverse-Core` 无主命令冲突，适合补齐跨服世界传送、精准上次位置记忆、动作链与箱子 GUI）、`announcement`（按需）、`moderation`（按需）。
 2. **关键复合模块子开关微调**：
    - `modules/player-utility.yml`：将 `features.fly: false`（完全避让 `SweetFlight` 飞行权限与能量体系），其余 `/glow` `/nv` `/hat` `/heal` `/feed` `/repair` 等保留 `true`。
    - `modules/workbench.yml`：若 `OpenInv` 已接管 `/ec` 查看他人末影箱，可将 `features.enderchest: false`（或保留 `features.enderchest: true` 并设 `enderchest.others-mode: OPEN_FOR_TARGET`），同时畅享 `/craft` `/anvil` `/smithing` `/trash` 与手持潜影盒直开。
@@ -88,7 +89,7 @@ YEss 的「默认全关闭 + 模块级隔离 + 复合模块子开关」专为已
 
 无需堆叠十几个重型插件，仅安装 **YEss + LuckPerms + PlaceholderAPI** 即可开箱构建完整生存/多服生态：
 
-- **传送体系**：开启 `spawn`、`home`、`warp`、`tpa`、`teleport`。
+- **传送体系**：开启 `spawn`、`home`、`warp`、`tpa`、`teleport`、`world`。
 - **基础生存与运营**：开启 `workbench`、`player-utility`、`player-info`、`kit`、`afk`、`sign-ext`、`portal-region`。
 - **社交与管理**：开启 `chat`、`private-message`、`announcement`、`team`、`nick`、`moderation`。
 
@@ -102,7 +103,7 @@ YEss 的「默认全关闭 + 模块级隔离 + 复合模块子开关」专为已
 
 ---
 
-## 4. 全量 PlaceholderAPI 变量速查（共 26 个：8 核心 + 18 模块）
+## 4. 全量 PlaceholderAPI 变量速查（共 29 个：8 核心 + 21 模块）
 
 | 占位符 | 注册来源 | 生效条件 | 返回值示例 |
 | :--- | :--- | :--- | :--- |
@@ -110,13 +111,16 @@ YEss 的「默认全关闭 + 模块级隔离 + 复合模块子开关」专为已
 | `%yess_online_network%` | 核心基座 | 始终生效 | `42` |
 | `%yess_online_local%` | 核心基座 | 始终生效 | `18` |
 | `%yess_modules_enabled%` | 核心基座 | 始终生效 | `6` |
-| `%yess_modules_total%` | 核心基座 | 始终生效 | `18` |
+| `%yess_modules_total%` | 核心基座 | 始终生效 | `19` |
 | `%yess_playtime%` | 核心基座 | 始终生效 | `54320` |
 | `%yess_playtime_formatted%` | 核心基座 | 始终生效 | `15h 5m` |
 | `%yess_player_server%` | 核心基座 | 始终生效 | `survival-1` |
 | `%yess_home_count%` | `home` | `home` 启用 | `2` |
 | `%yess_home_max%` | `home` | `home` 启用 | `5` 或 `∞` |
 | `%yess_tptoggle%` | `tpa` | `tpa` 启用 | `true`（屏蔽）/ `false`（允许），可在 `tpa.yml` 自定义 |
+| `%yess_world_alias%` | `world` | `world` 启用 | `<green>主世界`（当前所在世界显示名） |
+| `%yess_world_players_<target>%` | `world` | `world` 启用 | `12` 或 `0`（支持本服/别名/`server:world`/远端别名） |
+| `%yess_world_has_lastpos_<target>%` | `world` | `world` 启用 | `true` / `false`（可在 `world.yml` 自定义） |
 | `%yess_glow_status%` | `player-utility` | `player-utility` 且 `features.glow=true` | `on` / `off` |
 | `%yess_nv_status%` | `player-utility` | `player-utility` 且 `features.night-vision=true` | `on` / `off` |
 | `%yess_fly_status%` | `player-utility` | `player-utility` 且 `features.fly=true` | `on` / `off` |

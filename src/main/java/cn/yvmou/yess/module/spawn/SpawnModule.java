@@ -232,7 +232,7 @@ public final class SpawnModule extends EssModule implements Listener {
             }
             Player localTarget = findLocalPlayer(targetName);
             if (localTarget != null) {
-                teleportService().teleport(localTarget, record.location(), TeleportOptions.instant("spawn:others"))
+                teleportService().teleport(localTarget, record.location(), TeleportOptions.instant("spawn:others", true))
                         .whenComplete((res, err) -> {
                             if (err == null && (res == CrossServerTeleportService.TeleportResult.SUCCESS
                                     || res == CrossServerTeleportService.TeleportResult.TRANSFERRED_CROSS_SERVER)) {
@@ -396,8 +396,13 @@ public final class SpawnModule extends EssModule implements Listener {
             if (!target.isOnline()) {
                 return;
             }
-            send(target, "teleported-other-target", actorName);
-            teleportService().teleport(target, dest, TeleportOptions.instant("spawn:others"));
+            teleportService().teleport(target, dest, TeleportOptions.instant("spawn:others", true))
+                    .whenComplete((res, err) -> {
+                        if (err == null && (res == CrossServerTeleportService.TeleportResult.SUCCESS
+                                || res == CrossServerTeleportService.TeleportResult.TRANSFERRED_CROSS_SERVER)) {
+                            notifySenderSafe(target, "teleported-other-target", actorName);
+                        }
+                    });
         });
     }
 

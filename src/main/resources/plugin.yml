@@ -8,7 +8,7 @@ authors:
   - Findoutsider
 website: https://www.yvmou.cn
 folia-supported: true
-description: 现代模块化跨服基础功能插件（18 个可选模块默认全关闭 / SQLite & MySQL / Redis & MySQL 轮询 & PluginMessage 跨服 / Paper & Folia & Canvas 线程安全，YLib ${ylibVersion}@${ylibCommit}）
+description: 现代模块化跨服基础功能插件（19 个可选模块默认全关闭 / SQLite & MySQL / Redis & MySQL 轮询 & PluginMessage 跨服 / Paper & Folia & Canvas 线程安全，YLib ${ylibVersion}@${ylibCommit}）
 softdepend:
   - PlaceholderAPI
   - Vault

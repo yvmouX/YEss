@@ -16,11 +16,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DefaultConfigTest {
 
     @Test
-    void allEighteenModulesExistAndDefaultToFalse() throws IOException {
+    void allNineteenModulesExistAndDefaultToFalse() throws IOException {
         YamlConfiguration yaml = loadResourceYaml("config.yml");
         assertNotNull(yaml.getConfigurationSection("modules"), "config.yml must define modules section");
 
-        assertEquals(18, ModuleIds.ALL.size(), "Expected exactly 18 official modules");
+        assertEquals(19, ModuleIds.ALL.size(), "Expected exactly 19 official modules");
         for (String id : ModuleIds.ALL) {
             assertTrue(yaml.contains("modules." + id), "config.yml missing module toggle: " + id);
             assertFalse(yaml.getBoolean("modules." + id, true), "Module must default to false: " + id);
