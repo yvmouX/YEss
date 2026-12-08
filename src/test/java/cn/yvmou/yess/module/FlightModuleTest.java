@@ -1161,6 +1161,79 @@ class FlightModuleTest {
         assertFalse(plugin.ylib().getCommandManager().isRegistered("flight"));
     }
 
+    @Test
+    void commandsYmlSubcommandDisableSurvivesYessReload() throws Exception {
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.FLIGHT));
+        FlightModule mod = flightModule();
+        PlayerMock player = server.addPlayer("BarToggleTester");
+        player.setOp(false);
+        player.setGameMode(GameMode.SURVIVAL);
+
+        // 先修改磁盘上的 commands.yml 将 flight.subcommands.bar.enabled 设为 false
+        java.io.File commandsFile = new java.io.File(plugin.getDataFolder(), "commands.yml");
+        assertTrue(commandsFile.exists());
+        org.bukkit.configuration.file.YamlConfiguration cmdYaml =
+                org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(commandsFile);
+        cmdYaml.set("flight.subcommands.bar.enabled", false);
+        cmdYaml.save(commandsFile);
+
+        // 执行全量重载（/yess reload 核心路径），验证不会把磁盘的 enabled: false 覆盖回 true 且 bar 子命令已禁用
+        plugin.reloadCore();
+
+        org.bukkit.configuration.file.YamlConfiguration reloadedYaml =
+                org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(commandsFile);
+        assertFalse(reloadedYaml.getBoolean("flight.subcommands.bar.enabled", true),
+                "reloadCore must load updated commands.yml instead of overwriting enabled: false back to true");
+
+        FlightConfig.DisplayMode beforeMode = mod.getCachedRecord(player.getUniqueId()).orElseThrow().barMode();
+        player.performCommand("flight bar actionbar");
+        FlightConfig.DisplayMode afterMode = mod.getCachedRecord(player.getUniqueId()).orElseThrow().barMode();
+        assertEquals(beforeMode, afterMode, "Disabled subcommand 'bar' must not execute after reloadCore");
+    }
+
+    @Test
+    void barToggleFeatureSwitchControlsCommandAndDisplayFallback() throws Exception {
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.FLIGHT));
+        FlightModule mod = flightModule();
+        World world = server.addSimpleWorld("bar_toggle_world");
+        PlayerMock player = server.addPlayer("BarFeatureTester");
+        player.setOp(false);
+        player.setGameMode(GameMode.SURVIVAL);
+        player.teleport(new Location(world, 0.5, 64.0, 0.5));
+
+        // 1. 默认 features.bar-toggle=true：可自由切换为 actionbar，隐藏 BossBar
+        assertTrue(mod.config().features().barToggle());
+        assertTrue(player.performCommand("flight"));
+        player.setFlying(true);
+        assertTrue(mod.displayManager().hasActiveBossBar(player.getUniqueId()));
+        assertTrue(player.performCommand("flight bar actionbar"));
+        assertEquals(FlightConfig.DisplayMode.ACTION_BAR, mod.getCachedRecord(player.getUniqueId()).orElseThrow().barMode());
+        assertFalse(mod.displayManager().hasActiveBossBar(player.getUniqueId()));
+
+        // 2. 在 modules/flight.yml 关闭 features.bar-toggle 并热重载 -> 注销 /flight bar，且展示统一回退至 display.default-mode (BOSS_BAR)
+        mod.moduleConfig().set("features.bar-toggle", false);
+        mod.saveModuleConfig();
+        assertTrue(plugin.reloadSingleModule(ModuleIds.FLIGHT));
+        assertFalse(mod.config().features().barToggle());
+        assertTrue(mod.displayManager().hasActiveBossBar(player.getUniqueId()),
+                "When features.bar-toggle is false, display should uniformly follow display.default-mode");
+
+        player.performCommand("flight bar none");
+        assertEquals(FlightConfig.DisplayMode.ACTION_BAR, mod.getCachedRecord(player.getUniqueId()).orElseThrow().barMode(),
+                "Disabled /flight bar subcommand must not mutate stored barMode");
+
+        // 3. 重新开启 features.bar-toggle 并热重载 -> 重新注册 /flight bar 且恢复生效
+        mod.moduleConfig().set("features.bar-toggle", true);
+        mod.saveModuleConfig();
+        assertTrue(plugin.reloadSingleModule(ModuleIds.FLIGHT));
+        assertTrue(mod.config().features().barToggle());
+        assertFalse(mod.displayManager().hasActiveBossBar(player.getUniqueId()),
+                "Re-enabling bar-toggle should restore the player's saved ACTION_BAR preference");
+
+        assertTrue(player.performCommand("flight bar none"));
+        assertEquals(FlightConfig.DisplayMode.NONE, mod.getCachedRecord(player.getUniqueId()).orElseThrow().barMode());
+    }
+
     private FlightModule flightModule() {
         return (FlightModule) plugin.moduleManager().getModule(ModuleIds.FLIGHT).orElseThrow();
     }

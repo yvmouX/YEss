@@ -255,6 +255,9 @@ public class YEssPlugin extends JavaPlugin {
         if (networkPlayers != null) {
             networkPlayers.restartHeartbeatTask();
         }
+        if (ylib != null) {
+            ylib.getCommandManager().reload();
+        }
         if (moduleManager != null) {
             moduleManager.applyConfig(coreConfig.modules());
             moduleManager.reloadAll();
@@ -284,6 +287,9 @@ public class YEssPlugin extends JavaPlugin {
     }
 
     public boolean reloadSingleModule(@NotNull String moduleId) {
+        if (ylib != null) {
+            ylib.getCommandManager().reload();
+        }
         return moduleManager != null && moduleManager.reloadModule(moduleId);
     }
 

@@ -56,7 +56,7 @@ modules:
   flight: true
 ```
 
-保存后执行 `/yess reload` 激活模块。后续调整 `plugins/YEss/modules/flight.yml`（包括动态开关 `features.fly-shortcut`、`features.item-charge`、`features.vault-buy`、权限组配额、世界倍率、充能物品与提示消息）后，仅需执行：
+保存后执行 `/yess reload` 激活模块。后续调整 `plugins/YEss/modules/flight.yml`（包括动态开关 `features.fly-shortcut`、`features.bar-toggle`、`features.item-charge`、`features.vault-buy`、权限组配额、世界倍率、充能物品与提示消息）后，仅需执行：
 
 ```text
 /yess reload flight
@@ -78,7 +78,7 @@ modules:
 | `/flight` | `/fe`, `/flyenergy` | 始终注册 | 切换自己的飞行能量模式开关（等价于 `/flight toggle`） | `yess.flight.use` | `true` | 仅玩家 |
 | `/flight toggle [player]` | `/fe toggle ...` | 始终注册 | 切换自己或指定在线玩家的飞行开关（空中关闭时自动赋予防摔保护） | 自身：`yess.flight.use`<br>他人：`yess.flight.others` | 自身：`true`<br>他人：`op` | 自己仅玩家；他人支持玩家/控制台，目标在远端服时自动经 `mod:flight#force_toggle` 跨服执行 |
 | `/flight status [player]` | `/flight info [player]` | 始终注册 | 查看自己或目标玩家的权限组、当前开关/免费区状态、能量条模式、总/每日/额外能量与累计飞行时长 | 自身：`yess.flight.status`<br>他人：`yess.flight.others` | 自身：`true`<br>他人：`op` | 自己仅玩家；他人支持玩家/控制台及离线玩家查库（离线目标以 `default` 组上限作参考显示） |
-| `/flight bar [bossbar\|actionbar\|none]` | `/fe bar ...` | 始终注册 | 切换个人能量条展示模式（省略参数时按 `bossbar → actionbar → none` 循环切换；亦兼容别名 `boss_bar`/`boss`/`action_bar`/`action`/`off`/`hide`），写入数据库并跨服同步 | `yess.flight.bar` | `true` | 仅玩家 |
+| `/flight bar [bossbar\|actionbar\|none]` | `/fe bar ...` | `features.bar-toggle: true` | 切换个人能量条展示模式（省略参数时按 `bossbar → actionbar → none` 循环切换；亦兼容别名 `boss_bar`/`boss`/`action_bar`/`action`/`off`/`hide`），写入数据库并跨服同步 | `yess.flight.bar` | `true` | 仅玩家 |
 | `/flight charge [all]` | `/fe charge ...` | `features.item-charge: true` | 消耗主手可充能物品补充至额外能量池；省略 `all` 消耗 1 个，加 `all` 按剩余容量精确计算最大不溢出件数批量消耗（自动拦截创造/旁观模式与已打开外部容器界面） | `yess.flight.charge` | `true` | 仅玩家；充能后立刻异步落库并广播同步 |
 | `/flight buy <amount>` | `/fe buy ...` | `features.vault-buy: true` | 使用 Vault 经济金币购买 `<amount>` 点（整数）额外飞行能量，采用 `BigDecimal` 精确计价并严格受 `min-amount`/`max-amount` 与额外池上限约束 | `yess.flight.buy` | `true` | 仅玩家；原子扣款成功后立刻落库并广播同步 |
 | `/flight give <player> <amount> [extra\|daily]` | `/fe give ...` | 始终注册 | 管理员向目标玩家的额外池（默认 `extra`）或基础池（`daily`）发放能量；`<amount>` 支持纯秒数或时长写法（如 `5m`、`1h30m`，须 `> 0`），自动遵守对应池上限 | `yess.flight.admin` | `op` | 玩家/控制台；本服在线直改、他服在线自动经 `mod:flight#admin_modify` 转发至目标服按真实组执行、离线玩家查库修改并广播 |
@@ -126,6 +126,7 @@ modules:
 | 配置键 | 类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `features.fly-shortcut` | Boolean | `false` | 是否额外动态注册 `/fly [player]` 快捷命令直连本模块（默认 `false` 避免与 `player-utility` 或 `SweetFlight` 冲突；修改后 `/yess reload flight` 即刻热注册/热注销） |
+| `features.bar-toggle` | Boolean | `true` | 是否允许玩家切换个人能量条展示方式（控制 `/flight bar` 子命令注册与帮助显示；设为 `false` 并重载后立刻注销 `/flight bar`，且全部玩家统一按 `display.default-mode` 展示） |
 | `features.item-charge` | Boolean | `true` | 是否启用物品充能子功能（控制 `/flight charge [all]` 命令注册与右键道具充能监听） |
 | `features.vault-buy` | Boolean | `true` | 是否启用 Vault 金币购能子功能（控制 `/flight buy <amount>` 命令注册） |
 | `extra-max-capacity` | Number / String | `7200`（缺失兜底 `-1`） | 全局默认额外能量池上限（单位：秒；支持时长写法如 `"2h"`，`-1` 或 `"infinite"` 表示无上限；各权限组可通过 `max-extra-capacity` 单独覆写） |
@@ -207,7 +208,7 @@ modules:
 
 | 配置键 | 类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `display.default-mode` | String | `"BOSS_BAR"` | 新玩家默认展示模式：`BOSS_BAR` / `ACTION_BAR` / `NONE`（玩家后续可用 `/flight bar` 个性化覆盖并持久化） |
+| `display.default-mode` | String | `"BOSS_BAR"` | 新玩家默认展示模式：`BOSS_BAR` / `ACTION_BAR` / `NONE`（当 `features.bar-toggle: true` 时玩家可用 `/flight bar` 个性化覆盖并持久化；当 `features.bar-toggle: false` 时全服统一强制按此模式展示） |
 | `display.show-only-when-flying` | Boolean | `false` | `true`：仅在真正离地飞行时展示能量条；`false`：开启飞行模式后即持续展示 |
 | `display.low-threshold-percent` | Integer | `20` | BossBar 切换为低能量颜色（默认 `YELLOW`）的百分比阈值（`0~100`） |
 | `display.critical-threshold-percent` | Integer | `10` | BossBar 切换为危急颜色（默认 `RED`）的百分比阈值（自动不大于 `low-threshold-percent`） |

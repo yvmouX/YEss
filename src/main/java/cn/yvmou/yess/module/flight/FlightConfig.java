@@ -155,6 +155,7 @@ public record FlightConfig(
 
     public record Features(
             boolean flyShortcut,
+            boolean barToggle,
             boolean itemCharge,
             boolean vaultBuy
     ) {
@@ -448,6 +449,7 @@ public record FlightConfig(
     public static FlightConfig load(@NotNull FileConfiguration cfg, @Nullable Logger logger) {
         Features features = new Features(
                 cfg.getBoolean("features.fly-shortcut", false),
+                cfg.getBoolean("features.bar-toggle", true),
                 cfg.getBoolean("features.item-charge", true),
                 cfg.getBoolean("features.vault-buy", true)
         );

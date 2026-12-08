@@ -189,7 +189,10 @@ public final class FlightModule extends EssModule {
             );
         }
 
-        synchronized FlightDisplayManager.RenderSnapshot toRenderSnapshot() {
+        synchronized FlightDisplayManager.RenderSnapshot toRenderSnapshot(@NotNull FlightConfig cfg) {
+            FlightConfig.DisplayMode effectiveMode = cfg.features().barToggle()
+                    ? barMode
+                    : cfg.display().defaultMode();
             return new FlightDisplayManager.RenderSnapshot(
                     dailyEnergy,
                     extraEnergy,
@@ -197,7 +200,7 @@ public final class FlightModule extends EssModule {
                     cachedInfinite,
                     inFreeZone,
                     freeZoneName,
-                    barMode
+                    effectiveMode
             );
         }
 
@@ -457,8 +460,6 @@ public final class FlightModule extends EssModule {
     private CommandNode buildFlightCommand() {
         Argument<String> playerArg = Argument.string("player")
                 .suggests((s, c, cur) -> suggestPlayers(cur));
-        Argument<String> barModeArg = Argument.string("mode")
-                .suggests((s, c, cur) -> filterPrefix(List.of("bossbar", "actionbar", "none"), cur));
         Argument<String> amountArg = Argument.string("amount")
                 .suggests((s, c, cur) -> filterPrefix(List.of("60", "300", "600", "1800"), cur));
         Argument<String> poolArg = Argument.string("pool")
@@ -489,14 +490,6 @@ public final class FlightModule extends EssModule {
                                 .permission(PERM_OTHERS)
                                 .permissionDefault("op")
                                 .executes((s, c) -> handleStatusCommand(s, c.getRequired("player")))))
-                .then(CommandNode.literal("bar")
-                        .description("切换个人能量条展示方式")
-                        .permission(PERM_BAR)
-                        .permissionDefault("true")
-                        .executes((s, c) -> handleBarCommand(s, null))
-                        .then(CommandNode.argument(barModeArg)
-                                .permission(PERM_BAR)
-                                .executes((s, c) -> handleBarCommand(s, c.getRequired("mode")))))
                 .then(CommandNode.literal("give")
                         .description("管理员给予玩家飞行能量")
                         .permission(PERM_ADMIN)
@@ -545,6 +538,19 @@ public final class FlightModule extends EssModule {
                         .permission(PERM_USE)
                         .permissionDefault("true")
                         .executes(this::handleHelpCommand));
+
+        if (config.features().barToggle()) {
+            Argument<String> barModeArg = Argument.string("mode")
+                    .suggests((s, c, cur) -> filterPrefix(List.of("bossbar", "actionbar", "none"), cur));
+            root.then(CommandNode.literal("bar")
+                    .description("切换个人能量条展示方式")
+                    .permission(PERM_BAR)
+                    .permissionDefault("true")
+                    .executes((s, c) -> handleBarCommand(s, null))
+                    .then(CommandNode.argument(barModeArg)
+                            .permission(PERM_BAR)
+                            .executes((s, c) -> handleBarCommand(s, c.getRequired("mode")))));
+        }
 
         if (config.features().itemCharge()) {
             root.then(CommandNode.literal("charge")
@@ -1365,7 +1371,7 @@ public final class FlightModule extends EssModule {
             displayManager.hideOnEntityThread(player);
             return;
         }
-        FlightDisplayManager.RenderSnapshot snap = st.toRenderSnapshot();
+        FlightDisplayManager.RenderSnapshot snap = st.toRenderSnapshot(cfg);
         displayManager.renderOnEntityThread(player, snap, cfg.display());
     }
 
@@ -1594,8 +1600,12 @@ public final class FlightModule extends EssModule {
         String extraCapStr = group.isExtraUnlimited() ? infText : String.valueOf(FlightEngine.toWholeEnergy(group.maxExtraCapacity()));
         String stateText = infinite ? "无限" : (freeZone ? "免费领地(" + (freeZoneName == null ? "领地" : freeZoneName) + ")" : (rec.flyEnabled() ? "开启" : "关闭"));
 
+        FlightConfig.DisplayMode effectiveBarMode = cfg.features().barToggle()
+                ? rec.barMode()
+                : cfg.display().defaultMode();
+
         sendPlain(sender, "status-header", targetName);
-        sendPlain(sender, "status-group", group.id(), stateText, rec.barMode().cliName());
+        sendPlain(sender, "status-group", group.id(), stateText, effectiveBarMode.cliName());
         sendPlain(sender, "status-energy", totalFmt, dailyStr, maxStr, extraStr, extraCapStr);
         sendPlain(sender, "status-flown", FlightEngine.formatDuration(rec.totalFlownSeconds(), false, infText));
     }
@@ -1614,6 +1624,9 @@ public final class FlightModule extends EssModule {
                 return;
             }
             FlightConfig cfg = this.config;
+            if (!cfg.features().barToggle()) {
+                return;
+            }
             PlayerFlightState st = states.get(player.getUniqueId());
             if (st == null || !isStateReadyLocked(st)) {
                 send(player, "loading-data");
@@ -2128,7 +2141,9 @@ public final class FlightModule extends EssModule {
         sendPlain(sender, "help-header");
         sendPlain(sender, "help-line", "/flight [toggle]", "开启或关闭飞行能量模式");
         sendPlain(sender, "help-line", "/flight status [玩家]", "查看当前飞行能量、权限组与累计飞行时长");
-        sendPlain(sender, "help-line", "/flight bar [bossbar|actionbar|none]", "切换能量条展示模式");
+        if (config.features().barToggle()) {
+            sendPlain(sender, "help-line", "/flight bar [bossbar|actionbar|none]", "切换能量条展示模式");
+        }
         if (config.features().itemCharge()) {
             sendPlain(sender, "help-line", "/flight charge [all]", "消耗主手充能道具补充额外飞行能量");
         }

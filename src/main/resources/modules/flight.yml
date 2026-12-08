@@ -10,6 +10,8 @@
 features:
   # 是否额外动态注册 /fly [player] 快捷开关命令直连飞行能量系统（默认 false 避免命令冲突）
   fly-shortcut: false
+  # 是否允许玩家使用 /flight bar 自由切换个人能量条展示方式（设为 false 时注销该子命令，并统一按 display.default-mode 展示）
+  bar-toggle: true
   # 是否启用物品充能（/flight charge [all] 及可选右键充能道具）
   item-charge: true
   # 是否启用 Vault 经济金币购能（/flight buy <数量>）
