@@ -1,6 +1,7 @@
 package cn.yvmou.yess;
 
 import cn.yvmou.ylib.YLib;
+import cn.yvmou.ylib.YLibVersion;
 import cn.yvmou.ylib.database.Database;
 import cn.yvmou.ylib.database.DatabaseConfig;
 import cn.yvmou.ylib.message.MessageService;
@@ -13,7 +14,6 @@ import cn.yvmou.ylib.scheduler.UniversalScheduler;
 import cn.yvmou.yess.command.YEssMainCommand;
 import cn.yvmou.yess.core.CoreConfig;
 import cn.yvmou.yess.core.PlayerProfileService;
-import cn.yvmou.yess.core.YLibProvenance;
 import cn.yvmou.yess.module.AdminModuleGroup;
 import cn.yvmou.yess.module.ModuleGroup;
 import cn.yvmou.yess.module.SocialModuleGroup;
@@ -63,7 +63,6 @@ public class YEssPlugin extends JavaPlugin {
 
     private YLib ylib;
     private UniversalScheduler scheduler;
-    private YLibProvenance ylibProvenance;
     private volatile CoreConfig coreConfig;
     private MessageService coreMessages;
     private Database database;
@@ -83,7 +82,6 @@ public class YEssPlugin extends JavaPlugin {
 
         saveDefaultConfig();
         this.coreConfig = CoreConfig.from(getConfig());
-        this.ylibProvenance = YLibProvenance.load(getClassLoader());
 
         // 1. 初始化 YLib（调度器 / 命令管理器 / 多语言 / 模块容器 / 跨服总线）
         this.ylib = YLib.init(this, overrides == null ? null : overrides.scheduler());
@@ -182,7 +180,7 @@ public class YEssPlugin extends JavaPlugin {
         ylib.getCommandManager().register(new YEssMainCommand(this).build());
 
         getLogger().info("YEss v" + getDescription().getVersion()
-                + " 已启动 [YLib " + ylibProvenance.compactSummary()
+                + " 已启动 [YLib " + YLib.getVersionInfo().compactSummary()
                 + " | " + storage.describe()
                 + " | " + crossServer.describe()
                 + " | 模块 " + moduleManager.getEnabledModules().size()
@@ -235,7 +233,7 @@ public class YEssPlugin extends JavaPlugin {
         if (storage != null) {
             storage.close();
         }
-        YLib.shutdown();
+        YLib.shutdown(this);
     }
 
     // =========================================================================
@@ -397,8 +395,8 @@ public class YEssPlugin extends JavaPlugin {
     }
 
     @NotNull
-    public YLibProvenance ylibProvenance() {
-        return ylibProvenance;
+    public YLibVersion ylibVersion() {
+        return YLib.getVersionInfo();
     }
 
     @NotNull

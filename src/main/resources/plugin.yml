@@ -8,15 +8,14 @@ authors:
   - Findoutsider
 website: https://www.yvmou.cn
 folia-supported: true
-description: 现代模块化跨服基础功能插件（20 个可选模块默认全关闭 / SQLite & MySQL / Redis & MySQL 轮询 & PluginMessage 跨服 / Paper & Folia & Canvas 线程安全，YLib ${ylibVersion}@${ylibCommit}）
+description: 现代模块化跨服基础功能插件（20 个可选模块默认全关闭 / SQLite & MySQL / Redis & MySQL 轮询 & PluginMessage 跨服 / Paper & Folia & Canvas 线程安全）
+depend:
+  - YLib
 softdepend:
   - PlaceholderAPI
   - Vault
   - Dominion
   - CraftEngine
-libraries:
-  - org.xerial:sqlite-jdbc:3.49.1.0
-  - com.mysql:mysql-connector-j:9.2.0
 permissions:
   yess.admin:
     description: YEss 核心管理员全部权限

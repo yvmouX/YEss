@@ -27,7 +27,7 @@
 | :--- | :--- |
 | 服务端核心 | **Paper / Folia / Canvas 1.21+**（`api-version: '1.21'`，`folia-supported: true`） |
 | Java 版本 | **Java 21+**（源码构建使用 JDK 25 Toolchain，编译目标 `--release 21`） |
-| 运行时库 | 由 `plugin.yml` 的 `libraries:` 自动拉取 `org.xerial:sqlite-jdbc:3.49.1.0` 与 `com.mysql:mysql-connector-j:9.2.0` |
+| 运行时库 | 由共享前置插件 `YLib 2.0.0`（`depend: [YLib]`）统一提供共享数据库连接池与 JDBC 驱动 |
 | 可选软依赖 | `PlaceholderAPI`（启用 `%yess_*%` 占位符扩展）、`Vault`（`chat` 识别主权限组与 `flight` 金币购能）、`Dominion`（`flight` 领地免费飞行）、`CraftEngine`（`flight` 自定义道具充能） |
 | 跨服代理（可选） | Velocity（开启 Modern Forwarding 或 BungeeCord 兼容）/ BungeeCord |
 
@@ -45,24 +45,15 @@
 
 ## YLib 版本与构建溯源
 
-YEss 基于自研基础框架 **[YLib](https://github.com/yvmouX/YLib)** 构建，并通过 Gradle ShadowJar 将 `cn.yvmou.ylib` 重定位至 `cn.yvmou.yess.lib.ylib`（不打包 `net/kyori/**` 与 JDBC 驱动），避免与同服其他插件冲突。
+YEss 依赖共享前置运行时 **[YLib 2.0.0](https://github.com/yvmouX/YLib)**（`depend: [YLib]`），不再在插件 JAR 中内嵌或重定位 `cn.yvmou.ylib`，直接共享 YLib 提供的按插件隔离运行时、统一数据库连接池、Redis 多路复用与客户端画像服务。
 
-| 溯源字段 | 当前构建值 |
-| :--- | :--- |
-| YLib 仓库 | `https://github.com/yvmouX/YLib` |
-| YLib 版本 | `1.0.0-beta10` |
-| YLib 分支 | `main` |
-| YLib Commit | `a1172c8b1a5e9815a3d5cb4d285972c0a1b7c804`（简写 `a1172c8`） |
-| 附带补丁 | `none`（所有框架增强与修复均已直接合入本地 YLib `main` 分支） |
-| JAR 内溯源标记 | `META-INF/ylib-version.properties`、`META-INF/MANIFEST.MF`、`plugin.yml` |
-
-运行 `/yess version` 可在游戏内或控制台实时查看当前 JAR 内嵌的 YLib 版本与 Commit 摘要。
+运行 `/yess version` 可在游戏内或控制台实时查看当前共享运行时 `YLib.getVersionInfo()` 返回的版本与 Commit 摘要。
 
 ### 从源码构建
 
 ```powershell
-# 在 custom_plugin/YEss 目录执行（需确保本地 Maven 仓库已发布对应版本 YLib）
-./gradlew clean test shadowJar
+# 在 custom_plugin/YEss 目录执行（需确保本地 Maven 仓库已发布 com.github.yvmouX:YLib:2.0.0）
+./gradlew clean test build
 ```
 
 构建产物位于 `build/libs/YEss-2.0.0.jar`。

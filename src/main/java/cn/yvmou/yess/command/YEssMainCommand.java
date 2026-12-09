@@ -139,7 +139,7 @@ public final class YEssMainCommand {
                 sender,
                 "command.version",
                 plugin.getDescription().getVersion(),
-                plugin.ylibProvenance().compactSummary(),
+                plugin.ylibVersion().compactSummary(),
                 plugin.coreConfig().serverId()
         );
     }

@@ -12,7 +12,7 @@ YEss 采用「**YLib 基础设施层 → YEss 核心基座层 → 4 大功能域
 
 ```mermaid
 flowchart TD
-    subgraph YLib["YLib 1.0.0-beta10 (重定位至 cn.yvmou.yess.lib.ylib)"]
+    subgraph YLib["YLib 2.0.0 (共享前置运行时 depend: [YLib])"]
         SCH["UniversalScheduler\nPaper / Folia / Canvas 调度与异步传送"]
         CMD["CommandManager\n命令树注册 / 动态注销 / Greedy 参数"]
         MOD["ModuleManager & ModuleContext\n模块容器与资源自动回收"]
@@ -48,7 +48,7 @@ flowchart TD
 
 `YEssPlugin#onEnable()` 按严格依赖顺序完成装配：
 
-1. 加载 `config.yml` 并生成不可变快照 `CoreConfig`，读取 JAR 内的 `META-INF/ylib-version.properties` 形成 `YLibProvenance`。
+1. 加载 `config.yml` 并生成不可变快照 `CoreConfig`，通过 `YLib.getVersionInfo()` 读取共享运行时溯源信息。
 2. 调用 `YLib.init(this)` 初始化调度器、命令管理器与多语言 `MessageService`（默认语言由 `config.yml` `language.default` 控制，内置 `zh_CN` / `en_US`）。
 3. 初始化 `Database`（SQLite 或 MySQL）与 `StorageManager`，幂等执行 `initCoreSchema()` 建立核心 3 表（初始化失败时立即安全禁用插件）。
 4. 构造并启动 `CrossServerBus` 与 `CrossServerService`（启用跨服时同步注册 `BungeeCord` 代理出站通道）。
@@ -57,7 +57,7 @@ flowchart TD
 7. 创建 `ModuleManager`（**强制 `defaultEnabled = false`**），按序装载 `TeleportModuleGroup`（6 个）、`UtilityModuleGroup`（6 个）、`SocialModuleGroup`（4 个）、`AdminModuleGroup`（4 个）共 20 个模块，再调用 `moduleManager.applyConfig(coreConfig.modules())` 仅激活显式配置为 `true` 的模块。
 8. 注册 `/yess` 核心管理命令树。
 
-`YEssPlugin#onDisable()` 按**严格逆序**清理：注销 PAPI 扩展 → `moduleManager.disableAll()`（逆序停用全部已启用模块并回收资源）→ 注销全部命令 → 关闭传送服务/在线追踪/档案服务（同步刷盘剩余游玩时长）→ 关闭跨服总线 → 取消残余调度任务 → 关闭数据库连接 → `YLib.shutdown()`。
+`YEssPlugin#onDisable()` 按**严格逆序**清理：注销 PAPI 扩展 → `moduleManager.disableAll()`（逆序停用全部已启用模块并回收资源）→ 注销全部命令 → 关闭传送服务/在线追踪/档案服务（同步刷盘剩余游玩时长）→ 关闭跨服总线 → 取消残余调度任务 → 关闭数据库连接 → `YLib.shutdown(this)`。
 
 ---
 
