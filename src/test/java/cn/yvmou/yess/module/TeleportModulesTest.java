@@ -1064,6 +1064,102 @@ class TeleportModulesTest {
     }
 
     // =========================================================================
+    // 8. 死亡后可点击 /back 返回提示（权限校验、重生/死亡时机、非死亡重生过滤与静默配置）
+    // =========================================================================
+
+    @Test
+    void deathBackClickablePromptRespectsPermissionsTimingAndSilentConfig() throws Exception {
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.TELEPORT));
+        TeleportModule tpMod = (TeleportModule) plugin.moduleManager().getModule(ModuleIds.TELEPORT).orElseThrow();
+        tpMod.moduleConfig().set("back.record-on-death", true);
+        tpMod.moduleConfig().set("back.require-death-permission", true);
+        tpMod.moduleConfig().set("back.death-notify.enabled", true);
+        tpMod.moduleConfig().set("back.death-notify.timing", "ON_RESPAWN");
+        tpMod.moduleConfig().set("back.death-notify.delay-ticks", 1);
+
+        Location deathSpot = new Location(world, 12.6, 65.0, -34.2);
+        Location spawnSpot = new Location(world, 0.5, 64.0, 0.5);
+
+        // 1. 有 yess.teleport.back 但缺 yess.teleport.back.death（且 require-death-permission=true）-> 不发提示
+        PlayerMock noDeathPerm = server.addPlayer("NoDeathBackPerm");
+        noDeathPerm.setOp(false);
+        noDeathPerm.teleport(deathSpot);
+        drainAllPlain(noDeathPerm);
+        Bukkit.getPluginManager().callEvent(new PlayerDeathEvent(noDeathPerm, null, List.of(), 0, (Component) null));
+        Bukkit.getPluginManager().callEvent(new PlayerPostRespawnEvent(noDeathPerm, spawnSpot, false));
+        scheduler.tick(3L);
+        assertTrue(drainAllPlain(noDeathPerm).isEmpty(),
+                "Player lacking yess.teleport.back.death must not receive death back prompt when required");
+
+        // 2. 拥有 yess.teleport.back + yess.teleport.back.death 且 timing=ON_RESPAWN -> 死亡瞬间不发，重生后发送可点击 /back
+        PlayerMock vip = server.addPlayer("DeathBackVip");
+        vip.setOp(false);
+        vip.addAttachment(plugin, TeleportModule.PERM_BACK_DEATH, true);
+        vip.teleport(deathSpot);
+        drainAllPlain(vip);
+        Bukkit.getPluginManager().callEvent(new PlayerDeathEvent(vip, null, List.of(), 0, (Component) null));
+        assertNull(vip.nextComponentMessage(), "ON_RESPAWN mode must wait until respawn before sending prompt");
+
+        Bukkit.getPluginManager().callEvent(new PlayerPostRespawnEvent(vip, spawnSpot, false));
+        scheduler.tick(2L);
+        Component respawnPrompt = vip.nextComponentMessage();
+        assertNotNull(respawnPrompt, "Player with death back permission must receive prompt after respawn");
+        String plainPrompt = PlainTextComponentSerializer.plainText().serialize(respawnPrompt);
+        assertTrue(plainPrompt.contains("world") && plainPrompt.contains("12, 65, -35"),
+                "Prompt should contain death world and floored coordinates, got: " + plainPrompt);
+        assertTrue(containsClickCommand(respawnPrompt, "/back"),
+                "Prompt must contain RUN_COMMAND /back click event, got: " + respawnPrompt);
+
+        // 3. 非死亡触发的重生（如末地传送门返回）绝不误发死亡提示
+        Bukkit.getPluginManager().callEvent(new PlayerPostRespawnEvent(vip, spawnSpot, false));
+        scheduler.tick(2L);
+        assertNull(vip.nextComponentMessage(), "Non-death respawn must not send death back prompt");
+
+        // 4. require-death-permission=false 时：普通玩家仅凭 yess.teleport.back 即可收到提示；明确禁用 yess.teleport.back 时不发
+        tpMod.moduleConfig().set("back.require-death-permission", false);
+        drainAllPlain(noDeathPerm);
+        noDeathPerm.teleport(deathSpot);
+        Bukkit.getPluginManager().callEvent(new PlayerDeathEvent(noDeathPerm, null, List.of(), 0, (Component) null));
+        Bukkit.getPluginManager().callEvent(new PlayerPostRespawnEvent(noDeathPerm, spawnSpot, false));
+        scheduler.tick(2L);
+        Component normalPrompt = noDeathPerm.nextComponentMessage();
+        assertNotNull(normalPrompt, "Player with yess.teleport.back should receive prompt when require-death-permission=false");
+        assertTrue(containsClickCommand(normalPrompt, "/back"));
+
+        PlayerMock deniedBack = server.addPlayer("DeniedBackUser");
+        deniedBack.setOp(false);
+        deniedBack.addAttachment(plugin, TeleportModule.PERM_BACK, false);
+        deniedBack.teleport(deathSpot);
+        drainAllPlain(deniedBack);
+        Bukkit.getPluginManager().callEvent(new PlayerDeathEvent(deniedBack, null, List.of(), 0, (Component) null));
+        Bukkit.getPluginManager().callEvent(new PlayerPostRespawnEvent(deniedBack, spawnSpot, false));
+        scheduler.tick(2L);
+        assertNull(deniedBack.nextComponentMessage(), "Player explicitly denied yess.teleport.back must not receive prompt");
+
+        // 5. timing=ON_DEATH：死亡瞬间立即发送且重生不再重复发送
+        tpMod.moduleConfig().set("back.death-notify.timing", "ON_DEATH");
+        drainAllPlain(vip);
+        vip.teleport(deathSpot);
+        Bukkit.getPluginManager().callEvent(new PlayerDeathEvent(vip, null, List.of(), 0, (Component) null));
+        Component immediatePrompt = vip.nextComponentMessage();
+        assertNotNull(immediatePrompt, "ON_DEATH mode must send prompt immediately on death");
+        assertTrue(containsClickCommand(immediatePrompt, "/back"));
+        Bukkit.getPluginManager().callEvent(new PlayerPostRespawnEvent(vip, spawnSpot, false));
+        scheduler.tick(2L);
+        assertNull(vip.nextComponentMessage(), "ON_DEATH mode must not emit duplicate prompt on respawn");
+
+        // 6. 关闭开关或留空消息模板均静默不发
+        tpMod.moduleConfig().set("back.death-notify.enabled", false);
+        Bukkit.getPluginManager().callEvent(new PlayerDeathEvent(vip, null, List.of(), 0, (Component) null));
+        assertNull(vip.nextComponentMessage());
+
+        tpMod.moduleConfig().set("back.death-notify.enabled", true);
+        tpMod.moduleConfig().set("messages.back.death-prompt", "");
+        Bukkit.getPluginManager().callEvent(new PlayerDeathEvent(vip, null, List.of(), 0, (Component) null));
+        assertNull(vip.nextComponentMessage(), "Blank death-prompt template must be silently suppressed");
+    }
+
+    // =========================================================================
     // 辅助方法与内存总线桩
     // =========================================================================
 

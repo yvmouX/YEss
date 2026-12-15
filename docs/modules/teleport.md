@@ -89,6 +89,9 @@ modules:
 | :--- | :--- | :--- | :--- |
 | `tppos.safe-location` | Boolean | `false` | `/tppos` 是否自动修正安全落点（`false` 严格传送到指定坐标） |
 | `back.record-on-death` | Boolean | `true` | 玩家死亡时是否自动记录死亡点供 `/back` 使用 |
+| `back.death-notify.enabled` | Boolean | `true` | 玩家死亡记录死亡点后，是否向拥有返回权限（`yess.teleport.back`，开启 `require-death-permission` 时同时校验 `yess.teleport.back.death`）的玩家发送可点击 `/back` 提示（`messages.back.death-prompt` 留空亦可静默跳过） |
+| `back.death-notify.timing` | String | `"ON_RESPAWN"` | 死亡返回提示发送时机：`ON_RESPAWN`（点击重生后发送，位于聊天栏底部方便点击）或 `ON_DEATH`（死亡瞬间立即发送） |
+| `back.death-notify.delay-ticks` | Long | `1` | `ON_RESPAWN` 模式下重生后延迟发送 Tick 数（`0` 为立即发送） |
 | `back.record-on-back` | Boolean | `true` | 执行 `/back` 时是否也将出发点写入返回记录（支持连续两次 `/back` 来回切换） |
 | `back.require-death-permission` | Boolean | `true` | 返回死亡点时是否校验 `yess.teleport.back.death` |
 | `back.warmup-seconds` | Integer | `3` | `/back` 读条预热秒数 |
@@ -126,6 +129,10 @@ features:
 
 back:
   record-on-death: true
+  death-notify:
+    enabled: true
+    timing: "ON_RESPAWN"
+    delay-ticks: 1
   record-on-back: true
   require-death-permission: true
   warmup-seconds: 3

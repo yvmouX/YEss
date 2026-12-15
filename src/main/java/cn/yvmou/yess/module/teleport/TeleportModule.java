@@ -5,6 +5,8 @@ import cn.yvmou.ylib.command.context.CommandContext;
 import cn.yvmou.ylib.command.exception.CommandParseException;
 import cn.yvmou.ylib.command.tree.CommandNode;
 import cn.yvmou.ylib.database.Database;
+import cn.yvmou.ylib.event.RespawnContext;
+import cn.yvmou.ylib.event.RespawnSubscription;
 import cn.yvmou.ylib.module.ModuleContext;
 import cn.yvmou.yess.YEssPlugin;
 import cn.yvmou.yess.core.EssModule;
@@ -61,11 +63,13 @@ public final class TeleportModule extends EssModule implements Listener {
 
     private BackLocationRepository backRepository;
     private final Map<UUID, BackLocationRecord> backCache = new ConcurrentHashMap<>();
+    private final Map<UUID, ServerLocation> pendingDeathPrompts = new ConcurrentHashMap<>();
     private final Map<UUID, Long> backCooldowns = new ConcurrentHashMap<>();
     private final Map<UUID, Long> rtpCooldowns = new ConcurrentHashMap<>();
     private final Set<UUID> activeRtpSearches = ConcurrentHashMap.newKeySet();
 
     private volatile AutoCloseable backPreTeleportHook;
+    private volatile RespawnSubscription backDeathRespawnSub;
 
     public TeleportModule(@NotNull YEssPlugin plugin) {
         super(plugin, ModuleIds.TELEPORT, "通用传送工具", "跨服传送与返回工具集（/tp、/tphere、/tppos、/top、/back、/rtp）");
@@ -80,10 +84,12 @@ public final class TeleportModule extends EssModule implements Listener {
     protected void onModuleEnable(@NotNull ModuleContext context) {
         this.backRepository = new BackLocationRepository(storage());
         this.backCache.clear();
+        this.pendingDeathPrompts.clear();
         this.backCooldowns.clear();
         this.rtpCooldowns.clear();
         this.activeRtpSearches.clear();
         this.backPreTeleportHook = null;
+        this.backDeathRespawnSub = null;
 
         context.registerListener(this);
         syncSubFeatures(context);
@@ -101,7 +107,9 @@ public final class TeleportModule extends EssModule implements Listener {
     @Override
     protected void onModuleDisable() {
         closeBackHook();
+        closeDeathRespawnSub();
         backCache.clear();
+        pendingDeathPrompts.clear();
         backCooldowns.clear();
         rtpCooldowns.clear();
         activeRtpSearches.clear();
@@ -155,8 +163,13 @@ public final class TeleportModule extends EssModule implements Listener {
             if (backPreTeleportHook == null) {
                 backPreTeleportHook = registerPreTeleportHook(this::onBeforeTeleportRecordBack);
             }
+            if (backDeathRespawnSub == null) {
+                backDeathRespawnSub = onPostRespawn(EventPriority.MONITOR, this::handleDeathPostRespawn);
+            }
         } else {
             closeBackHook();
+            closeDeathRespawnSub();
+            pendingDeathPrompts.clear();
         }
     }
 
@@ -180,6 +193,17 @@ public final class TeleportModule extends EssModule implements Listener {
         if (hook != null) {
             try {
                 hook.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void closeDeathRespawnSub() {
+        RespawnSubscription sub = backDeathRespawnSub;
+        backDeathRespawnSub = null;
+        if (sub != null) {
+            try {
+                sub.unregister();
             } catch (Exception ignored) {
             }
         }
@@ -547,11 +571,80 @@ public final class TeleportModule extends EssModule implements Listener {
         }
         ServerLocation serverLoc = ServerLocation.fromBukkit(serverId(), deathLoc);
         saveBackLocationAsync(player.getUniqueId(), serverLoc, BackLocationRecord.REASON_DEATH);
+
+        if (!isDeathNotifyEnabled() || !canBackToDeath(player)) {
+            pendingDeathPrompts.remove(player.getUniqueId());
+            return;
+        }
+        if (isNotifyOnDeath()) {
+            pendingDeathPrompts.remove(player.getUniqueId());
+            sendDeathBackPrompt(player, serverLoc);
+        } else {
+            pendingDeathPrompts.put(player.getUniqueId(), serverLoc);
+        }
+    }
+
+    private void handleDeathPostRespawn(@NotNull RespawnContext ctx) {
+        Player player = ctx.getPlayer();
+        ServerLocation deathLoc = pendingDeathPrompts.remove(player.getUniqueId());
+        if (deathLoc == null) {
+            return;
+        }
+        if (!isEnabled() || !isFeatureEnabled("back") || !isDeathNotifyEnabled() || !canBackToDeath(player)) {
+            return;
+        }
+        ModuleContext mc = getContext();
+        if (mc == null) {
+            return;
+        }
+        long delayTicks = Math.max(0L, moduleConfig().getLong("back.death-notify.delay-ticks", 1L));
+        Runnable task = () -> {
+            if (!player.isOnline() || !isEnabled() || !isFeatureEnabled("back")
+                    || !isDeathNotifyEnabled() || !canBackToDeath(player)) {
+                return;
+            }
+            sendDeathBackPrompt(player, deathLoc);
+        };
+        if (delayTicks == 0L) {
+            mc.runTask(player, task);
+        } else {
+            mc.runLater(player, task, delayTicks);
+        }
+    }
+
+    private boolean isDeathNotifyEnabled() {
+        return moduleConfig().getBoolean("back.death-notify.enabled", true);
+    }
+
+    private boolean isNotifyOnDeath() {
+        String raw = moduleConfig().getString("back.death-notify.timing", "ON_RESPAWN");
+        return raw != null && "ON_DEATH".equalsIgnoreCase(raw.trim());
+    }
+
+    private boolean canBackToDeath(@NotNull Player player) {
+        if (!hasPermission(player, PERM_BACK)) {
+            return false;
+        }
+        if (moduleConfig().getBoolean("back.require-death-permission", true)
+                && !hasPermission(player, PERM_BACK_DEATH)) {
+            return false;
+        }
+        return true;
+    }
+
+    private void sendDeathBackPrompt(@NotNull Player player, @NotNull ServerLocation deathLoc) {
+        send(player, "back.death-prompt",
+                deathLoc.world(),
+                (int) Math.floor(deathLoc.x()),
+                (int) Math.floor(deathLoc.y()),
+                (int) Math.floor(deathLoc.z()),
+                "/back");
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerQuit(PlayerQuitEvent event) {
         UUID uuid = event.getPlayer().getUniqueId();
+        pendingDeathPrompts.remove(uuid);
         backCooldowns.remove(uuid);
         rtpCooldowns.remove(uuid);
         activeRtpSearches.remove(uuid);

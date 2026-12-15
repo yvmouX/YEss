@@ -20,6 +20,16 @@ tppos:
 back:
   # 玩家死亡时是否自动记录死亡点供 /back 返回
   record-on-death: true
+  # 玩家死亡后向拥有死亡返回权限的玩家发送可点击 /back 提示
+  death-notify:
+    # 是否启用死亡返回提示（留空下方 messages.back.death-prompt 亦可静默跳过）
+    enabled: true
+    # 发送时机：
+    #   ON_RESPAWN - 玩家点击重生后发送（推荐，直接位于聊天栏底部方便点击）
+    #   ON_DEATH   - 玩家死亡瞬间立即发送
+    timing: "ON_RESPAWN"
+    # 重生后延迟发送 Tick 数（仅 ON_RESPAWN 生效，默认 1 tick 确保排在重生提示之后；0 表示立即）
+    delay-ticks: 1
   # 执行 /back 传送时是否同时更新上次位置（允许二次 /back 来回切换）
   record-on-back: true
   # 返回死亡点时是否校验独立权限 yess.teleport.back.death
@@ -85,6 +95,8 @@ messages:
     no-location: "<yellow>没有可返回的上一次位置记录。"
     no-death-permission: "<red>你没有权限返回死亡点（需要权限 <yellow>yess.teleport.back.death</yellow>）。"
     cooldown: "<red>返回传送冷却中，请等待 <yellow>{0}</yellow> 秒后再试。"
+    # 死亡后可点击返回提示（占位符：{0}=世界名, {1}=X, {2}=Y, {3}=Z, {4}=返回命令；留空 "" 静默跳过）
+    death-prompt: "<gray>已记录死亡点 <dark_gray>(<aqua>{0}</aqua> <white>{1}, {2}, {3}</white><dark_gray>)，<click:run_command:'{4}'><hover:show_text:'点击执行 {4} 返回死亡地点'><green><bold>[点击返回死亡点]</bold></green></hover></click>"
   rtp:
     searching: "<gray>正在世界 <aqua>{0}</aqua> 中异步搜寻安全落点，请稍候..."
     already-searching: "<yellow>你正在进行一次随机传送探测，请勿重复操作。"
