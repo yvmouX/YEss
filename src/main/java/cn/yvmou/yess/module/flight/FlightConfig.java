@@ -674,17 +674,17 @@ public record FlightConfig(
                 Collections.unmodifiableList(chargeItems)
         );
 
-        // 11. Vault 金币购能
+        // 11. Vault 经济购能
         double rawPrice = cfg.getDouble("vault-buy.price-per-energy", 10.0);
         double pricePerEnergy = (Double.isFinite(rawPrice) && rawPrice >= 0.01) ? rawPrice : 10.0;
         int minAmount = Math.max(1, cfg.getInt("vault-buy.min-amount", 10));
         int maxAmount = Math.max(minAmount, cfg.getInt("vault-buy.max-amount", 3600));
-        String currencySymbol = cfg.getString("vault-buy.currency-symbol", "金币");
+        String currencySymbol = cfg.getString("vault-buy.currency-symbol", "");
         VaultBuySettings vaultBuy = new VaultBuySettings(
                 pricePerEnergy,
                 minAmount,
                 maxAmount,
-                currencySymbol == null ? "金币" : currencySymbol
+                currencySymbol == null ? "" : currencySymbol.trim()
         );
 
         long flushInterval = Math.max(5L, cfg.getLong("persistence.flush-interval-seconds", 30L));

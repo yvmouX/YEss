@@ -104,6 +104,34 @@ public final class VaultEconomyHook {
         }
     }
 
+    @Nullable
+    public String currencyName() {
+        Handles h = resolveHandles();
+        Object econ = resolveEconomyProvider();
+        if (h == null || econ == null) {
+            return null;
+        }
+        if (h.econCurrencySingular != null) {
+            try {
+                Object res = h.econCurrencySingular.invoke(econ);
+                if (res instanceof String s && !s.isBlank()) {
+                    return s.trim();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (h.econCurrencyPlural != null) {
+            try {
+                Object res = h.econCurrencyPlural.invoke(econ);
+                if (res instanceof String s && !s.isBlank()) {
+                    return s.trim();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
     @NotNull
     public String format(double amount, @NotNull String fallbackSymbol) {
         Handles h = resolveHandles();
@@ -198,6 +226,8 @@ public final class VaultEconomyHook {
         final Method econHas;
         final Method econWithdraw;
         final Method econFormat;
+        final Method econCurrencySingular;
+        final Method econCurrencyPlural;
         final Method respTransactionSuccess;
         final Field respBalanceField;
         final Field respErrorField;
@@ -211,6 +241,8 @@ public final class VaultEconomyHook {
             this.econHas = economyClass.getMethod("has", OfflinePlayer.class, double.class);
             this.econWithdraw = economyClass.getMethod("withdrawPlayer", OfflinePlayer.class, double.class);
             this.econFormat = findMethod(economyClass, "format", double.class);
+            this.econCurrencySingular = findMethod(economyClass, "currencyNameSingular");
+            this.econCurrencyPlural = findMethod(economyClass, "currencyNamePlural");
             this.respTransactionSuccess = respClass.getMethod("transactionSuccess");
             this.respBalanceField = findField(respClass, "balance");
             this.respErrorField = findField(respClass, "errorMessage");

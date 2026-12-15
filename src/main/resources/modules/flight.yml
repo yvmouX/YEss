@@ -262,8 +262,8 @@ vault-buy:
   # 单次最小/最大购买数量
   min-amount: 10
   max-amount: 3600
-  # 当 Vault 未提供格式化符号时的货币后缀
-  currency-symbol: "金币"
+  # 当 Vault 未提供格式化符号时的货币后缀（留空自动读取 Vault 经济插件货币名称）
+  currency-symbol: ""
 
 # ------------------------------------------------------------------------------
 # 持久化定时刷盘配置
@@ -308,7 +308,7 @@ messages:
   extra-capacity-full: "<yellow>你的额外飞行能量池已达上限（<white>{0}</white>），无法继续补充。"
   charge-insufficient-room: "<yellow>额外能量池剩余空间不足（仅剩 <white>{0}</white>，单件需 <white>{1}</white>），为防浪费已取消充能。"
   charge-success: "<green>成功消耗 <yellow>{0}x</yellow> {1}，补充 <aqua>{2}</aqua> 点额外能量！（额外池：<gold>{3}</gold> | 总可用：<aqua>{4}</aqua>）"
-  vault-unavailable: "<red>服务器未安装 Vault 或未启用经济插件，暂不支持金币购买飞行能量。"
+  vault-unavailable: "<red>服务器未安装 Vault 或未启用经济插件，暂不支持购买飞行能量。"
   buy-invalid-range: "<red>单次购买数量必须在 <yellow>{0}</yellow> 至 <yellow>{1}</yellow> 之间。"
   buy-exceeds-capacity: "<yellow>购买数量超出额外能量池剩余容量，当前最多还可购买 <aqua>{0}</aqua> 点。"
   buy-insufficient-funds: "<red>你的余额不足，本次购买需要 <gold>{0}</gold>。"

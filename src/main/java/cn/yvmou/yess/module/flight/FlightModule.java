@@ -567,7 +567,7 @@ public final class FlightModule extends EssModule {
             Argument<Integer> buyAmountArg = Argument.integer("amount")
                     .suggests((s, c, cur) -> filterPrefix(List.of("60", "300", "600"), cur));
             root.then(CommandNode.literal("buy")
-                    .description("使用金币购买额外飞行能量")
+                    .description("使用" + resolveBuyCurrencyLabel() + "购买额外飞行能量")
                     .permission(PERM_BUY)
                     .permissionDefault("true")
                     .then(CommandNode.argument(buyAmountArg)
@@ -1890,7 +1890,7 @@ public final class FlightModule extends EssModule {
                 return;
             }
 
-            String formattedCost = vaultHook.format(totalCost, buyCfg.currencySymbol());
+            String formattedCost = vaultHook.format(totalCost, resolveBuyCurrencyLabel());
             if (!vaultHook.has(player, totalCost)) {
                 send(player, "buy-insufficient-funds", formattedCost);
                 return;
@@ -2148,12 +2148,25 @@ public final class FlightModule extends EssModule {
             sendPlain(sender, "help-line", "/flight charge [all]", "消耗主手充能道具补充额外飞行能量");
         }
         if (config.features().vaultBuy()) {
-            sendPlain(sender, "help-line", "/flight buy <数量>", "使用金币购买额外飞行能量");
+            sendPlain(sender, "help-line", "/flight buy <数量>", "使用" + resolveBuyCurrencyLabel() + "购买额外飞行能量");
         }
         if (hasPermission(sender, PERM_ADMIN)) {
             sendPlain(sender, "help-line", "/flight give|take|set <玩家> <数量> [extra|daily]", "管理修改玩家飞行能量");
             sendPlain(sender, "help-line", "/flight reset <玩家>", "重置玩家每日基础飞行额度");
         }
+    }
+
+    @NotNull
+    private String resolveBuyCurrencyLabel() {
+        FlightConfig cfg = this.config;
+        if (cfg != null) {
+            String configured = cfg.vaultBuy().currencySymbol();
+            if (!configured.isBlank()) {
+                return configured;
+            }
+        }
+        String vaultName = vaultHook.currencyName();
+        return (vaultName != null && !vaultName.isBlank()) ? vaultName : "像素币";
     }
 
     // ==================== 跨服同步处理（mod:flight） ====================

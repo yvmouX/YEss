@@ -536,6 +536,33 @@ class FlightModuleTest {
         assertTrue(buyer.performCommand("flight buy 20"));
         assertEquals(500.0, balance.get(), 1e-6);
         assertEquals(50.0, mod.getCachedRecord(buyer.getUniqueId()).orElseThrow().extraEnergy(), 1e-6);
+
+        // 4. /flight help 货币名称读取配置的 vault-buy.currency-symbol，留空时动态回退到 Vault currencyNameSingular
+        mod.moduleConfig().set("vault-buy.currency-symbol", "像素币");
+        mod.saveModuleConfig();
+        assertTrue(plugin.reloadSingleModule(ModuleIds.FLIGHT));
+        while (buyer.nextMessage() != null) {
+        }
+        assertTrue(buyer.performCommand("flight help"));
+        StringBuilder helpOut1 = new StringBuilder();
+        String msg;
+        while ((msg = buyer.nextMessage()) != null) {
+            helpOut1.append(msg).append('\n');
+        }
+        assertTrue(helpOut1.toString().contains("使用像素币购买额外飞行能量"),
+                "配置 vault-buy.currency-symbol=像素币 时帮助文案应显示像素币: " + helpOut1);
+
+        Mockito.when(mockEcon.currencyNameSingular()).thenReturn("海岛币");
+        mod.moduleConfig().set("vault-buy.currency-symbol", "");
+        mod.saveModuleConfig();
+        assertTrue(plugin.reloadSingleModule(ModuleIds.FLIGHT));
+        assertTrue(buyer.performCommand("flight help"));
+        StringBuilder helpOut2 = new StringBuilder();
+        while ((msg = buyer.nextMessage()) != null) {
+            helpOut2.append(msg).append('\n');
+        }
+        assertTrue(helpOut2.toString().contains("使用海岛币购买额外飞行能量"),
+                "留空 currency-symbol 时应自动回退到 Vault 实时货币名: " + helpOut2);
     }
 
     // ==================== 7. Dominion 领地免费飞、离开恢复与真实 JAR 反射契约验证 ====================
