@@ -474,7 +474,7 @@ class UtilityModulesTest {
 
         KitRepository repo = mod.repository();
         long t0 = 1_700_000_000_000L;
-        KitDefinition starter = new KitDefinition("starter", "<green>新手礼包", null, 60L, 2, true, encoded, t0);
+        KitDefinition starter = new KitDefinition("starter", "<green>新手礼包", null, 60L, 2, true, false, encoded, t0);
         repo.saveKit(starter);
         mod.reloadKitCacheAsync().get();
 
@@ -578,6 +578,90 @@ class UtilityModulesTest {
         // 7. 再次停用与启用（验证迁移幂等不报错）
         assertTrue(plugin.disableModuleAndSave(ModuleIds.KIT));
         assertTrue(plugin.enableModuleAndSave(ModuleIds.KIT));
+    }
+
+    @Test
+    void kitAutoEquipArmorOffhandConflictPoliciesAndRejectSlotCounting() throws Exception {
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.KIT));
+        KitModule mod = (KitModule) plugin.moduleManager().getModule(ModuleIds.KIT).orElseThrow();
+
+        ItemStack[] armorSet = new ItemStack[9];
+        armorSet[0] = new ItemStack(Material.IRON_HELMET, 1);
+        armorSet[1] = new ItemStack(Material.IRON_CHESTPLATE, 1);
+        armorSet[2] = new ItemStack(Material.IRON_LEGGINGS, 1);
+        armorSet[3] = new ItemStack(Material.IRON_BOOTS, 1);
+        armorSet[4] = new ItemStack(Material.SHIELD, 1);
+        armorSet[5] = new ItemStack(Material.IRON_SWORD, 1);
+        armorSet[6] = new ItemStack(Material.GOLDEN_HELMET, 1); // 第二个头盔应进入背包而非覆盖同礼包第一顶
+        String armorBlob = KitItemSerializer.serializeToBase64(armorSet);
+
+        mod.repository().saveKit(new KitDefinition(
+                "knight", "骑士套", null, 0L, 0, false, false, armorBlob, System.currentTimeMillis()
+        ));
+        mod.reloadKitCacheAsync().get();
+
+        PlayerMock admin = server.addPlayer("EquipAdmin");
+        admin.setOp(true);
+
+        // 1. /kit setautoequip knight true 持久化到数据库并同步缓存
+        assertTrue(admin.performCommand("kit setautoequip knight true"));
+        assertTrue(mod.getCachedKit("knight").orElseThrow().autoEquip());
+        assertTrue(mod.repository().findKit("knight").orElseThrow().autoEquip());
+
+        // 2. 空槽自动穿戴四件盔甲；默认 include-offhand=false 盾牌入包；第二个头盔与武器入包
+        PlayerMock newbie = server.addPlayer("EquipNewbie");
+        newbie.setOp(true);
+        assertTrue(newbie.performCommand("kit get knight"));
+        assertEquals(Material.IRON_HELMET, newbie.getInventory().getHelmet().getType());
+        assertEquals(Material.IRON_CHESTPLATE, newbie.getInventory().getChestplate().getType());
+        assertEquals(Material.IRON_LEGGINGS, newbie.getInventory().getLeggings().getType());
+        assertEquals(Material.IRON_BOOTS, newbie.getInventory().getBoots().getType());
+        assertTrue(newbie.getInventory().getItemInOffHand().getType().isAir(), "Default include-offhand=false must keep shield in storage");
+        assertTrue(newbie.getInventory().contains(Material.SHIELD));
+        assertTrue(newbie.getInventory().contains(Material.IRON_SWORD));
+        assertTrue(newbie.getInventory().contains(Material.GOLDEN_HELMET));
+
+        // 3. EMPTY_ONLY 冲突策略：玩家已穿戴钻石头盔时绝不顶掉，礼包装备进背包
+        PlayerMock veteran = server.addPlayer("EquipVeteran");
+        veteran.setOp(true);
+        veteran.getInventory().setHelmet(new ItemStack(Material.DIAMOND_HELMET, 1));
+        assertTrue(admin.performCommand("kit give EquipVeteran knight"));
+        assertEquals(Material.DIAMOND_HELMET, veteran.getInventory().getHelmet().getType(), "EMPTY_ONLY must preserve existing equipped helmet");
+        assertEquals(Material.IRON_CHESTPLATE, veteran.getInventory().getChestplate().getType());
+        assertTrue(veteran.getInventory().contains(Material.IRON_HELMET));
+
+        // 4. REPLACE 冲突策略 + include-offhand=true：顶替原头盔并将旧头盔退回背包，同时自动装备盾牌至副手
+        mod.moduleConfig().set("auto-equip.conflict-policy", "REPLACE");
+        mod.moduleConfig().set("auto-equip.include-offhand", true);
+        PlayerMock replacer = server.addPlayer("EquipReplacer");
+        replacer.setOp(true);
+        replacer.getInventory().setHelmet(new ItemStack(Material.NETHERITE_HELMET, 1));
+        assertTrue(replacer.performCommand("kit get knight"));
+        assertEquals(Material.IRON_HELMET, replacer.getInventory().getHelmet().getType(), "REPLACE must equip kit helmet");
+        assertTrue(replacer.getInventory().contains(Material.NETHERITE_HELMET), "Replaced helmet must be safely returned to inventory");
+        assertEquals(Material.SHIELD, replacer.getInventory().getItemInOffHand().getType(), "include-offhand=true must equip shield");
+
+        // 5. REJECT 满包预检扣除可直接穿入空槽的装备，且全局 default-enabled=true 对未单独标记的礼包生效
+        mod.moduleConfig().set("inventory-full-policy", "REJECT");
+        mod.moduleConfig().set("auto-equip.default-enabled", true);
+        ItemStack[] pureArmor = new ItemStack[]{
+                new ItemStack(Material.TURTLE_HELMET, 1),
+                new ItemStack(Material.ELYTRA, 1)
+        };
+        mod.repository().saveKit(new KitDefinition(
+                "glider", "滑翔套", null, 0L, 0, false, false, KitItemSerializer.serializeToBase64(pureArmor), System.currentTimeMillis()
+        ));
+        mod.reloadKitCacheAsync().get();
+
+        PlayerMock fullBag = server.addPlayer("FullBagFlyer");
+        fullBag.setOp(true);
+        for (int slot = 0; slot < 36; slot++) {
+            fullBag.getInventory().setItem(slot, new ItemStack(Material.COBBLESTONE, 64));
+        }
+        assertTrue(fullBag.performCommand("kit get glider"));
+        assertEquals(Material.TURTLE_HELMET, fullBag.getInventory().getHelmet().getType(),
+                "REJECT check should allow pure armor kit when target armor slots are empty");
+        assertEquals(Material.ELYTRA, fullBag.getInventory().getChestplate().getType());
     }
 
     // ==================== 6. AFK 模块测试 ====================
@@ -785,7 +869,7 @@ class UtilityModulesTest {
         starterItems[1] = new ItemStack(Material.BREAD, 5);
         String blob = KitItemSerializer.serializeToBase64(starterItems);
         kitMod.repository().saveKit(new KitDefinition(
-                "starter", "新手礼包", null, 0L, 1, true, blob, System.currentTimeMillis()
+                "starter", "新手礼包", null, 0L, 1, true, false, blob, System.currentTimeMillis()
         ));
         kitMod.reloadKitCacheAsync().get();
 
@@ -811,7 +895,7 @@ class UtilityModulesTest {
 
         // 2. 手动领取另一个礼包时 messages.claimed 为纯空白也完全静音
         kitMod.repository().saveKit(new KitDefinition(
-                "daily", "每日补给", null, 0L, 0, false, blob, System.currentTimeMillis()
+                "daily", "每日补给", null, 0L, 0, false, false, blob, System.currentTimeMillis()
         ));
         kitMod.reloadKitCacheAsync().get();
         newbie.setOp(true);

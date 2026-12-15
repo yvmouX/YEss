@@ -12,6 +12,7 @@ import cn.yvmou.yess.core.ModuleIds;
 import cn.yvmou.yess.core.PlayerProfile;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
+import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -23,8 +24,11 @@ import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.inventory.meta.ItemMeta;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -33,10 +37,12 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -214,7 +220,14 @@ public final class KitModule extends EssModule {
                                 .permission(PERM_ADMIN)
                                 .then(CommandNode.argument(Argument.bool("enabled"))
                                         .permission(PERM_ADMIN)
-                                        .executes(this::handleSetFirstJoin))));
+                                        .executes(this::handleSetFirstJoin))))
+                .then(CommandNode.literal("setautoequip")
+                        .permission(PERM_ADMIN)
+                        .then(CommandNode.argument(kitArg)
+                                .permission(PERM_ADMIN)
+                                .then(CommandNode.argument(Argument.bool("enabled"))
+                                        .permission(PERM_ADMIN)
+                                        .executes(this::handleSetAutoEquip))));
     }
 
     // ==================== 玩家命令处理 ====================
@@ -314,17 +327,20 @@ public final class KitModule extends EssModule {
         }
 
         boolean rejectWhenFull = "REJECT".equalsIgnoreCase(moduleConfig().getString("inventory-full-policy", "DROP"));
+        boolean autoEquip = isAutoEquipEnabledForKit(kit);
+        boolean includeOffhand = isAutoEquipIncludeOffhand();
         ModuleContext mctx = requireContext();
 
-        // 在玩家实体线程预检背包空位（若配置为 REJECT 模式）
+        // 在玩家实体线程预检背包空位（若配置为 REJECT 模式，扣除可直接穿戴到空闲装备槽的件数）
         mctx.runTask(player, () -> {
             if (!player.isOnline()) {
                 return;
             }
             if (rejectWhenFull) {
                 int emptySlots = countEmptyStorageSlots(player);
-                if (emptySlots < items.size()) {
-                    send(player, "inventory-full-reject", items.size(), formatKitDisplayName(kit));
+                int requiredSlots = requiredStorageSlotsForDelivery(player, items, autoEquip, includeOffhand);
+                if (emptySlots < requiredSlots) {
+                    send(player, "inventory-full-reject", requiredSlots, formatKitDisplayName(kit));
                     return;
                 }
             }
@@ -364,7 +380,7 @@ public final class KitModule extends EssModule {
                         repository.rollbackClaimAsync(player.getUniqueId(), kit.name(), result.previousLastClaimedAt());
                         return;
                     }
-                    boolean dropped = deliverItemsOnEntityThread(player, items);
+                    boolean dropped = deliverItemsOnEntityThread(player, items, autoEquip);
                     send(player, dropped ? "claimed-dropped" : "claimed", formatKitDisplayName(kit));
                 });
             });
@@ -421,7 +437,7 @@ public final class KitModule extends EssModule {
             send(sender, "already-exists", name);
             return;
         }
-        KitDefinition created = new KitDefinition(name, rawName.trim(), null, 0L, 0, false, "", System.currentTimeMillis());
+        KitDefinition created = new KitDefinition(name, rawName.trim(), null, 0L, 0, false, false, "", System.currentTimeMillis());
         kitCache.put(name, created);
 
         repository.saveKitAsync(created).whenComplete((v, err) -> {
@@ -509,11 +525,12 @@ public final class KitModule extends EssModule {
             send(sender, "empty-kit", formatKitDisplayName(kit));
             return;
         }
+        boolean autoEquip = isAutoEquipEnabledForKit(kit);
         requireContext().runTask(target, () -> {
             if (!target.isOnline()) {
                 return;
             }
-            deliverItemsOnEntityThread(target, items);
+            deliverItemsOnEntityThread(target, items, autoEquip);
             Component kitDisplay = formatKitDisplayName(kit);
             send(sender, "given-sender", target.getName(), kitDisplay);
             send(target, "given-target", sender.getName(), kitDisplay);
@@ -597,6 +614,29 @@ public final class KitModule extends EssModule {
         });
     }
 
+    private void handleSetAutoEquip(CommandSender sender, CommandContext ctx) {
+        if (!requirePermission(sender, PERM_ADMIN)) {
+            return;
+        }
+        String name = KitDefinition.normalizeName(ctx.getRequired("name"));
+        Boolean enabled = ctx.getRequired("enabled");
+        KitDefinition existing = kitCache.get(name);
+        if (existing == null) {
+            send(sender, "not-found", name);
+            return;
+        }
+        KitDefinition updated = existing.withAutoEquip(Boolean.TRUE.equals(enabled), System.currentTimeMillis());
+        kitCache.put(name, updated);
+        repository.saveKitAsync(updated).whenComplete((v, err) -> {
+            if (err != null) {
+                sendCore(sender, "common.internal-error");
+                return;
+            }
+            broadcastReload();
+            send(sender, "auto-equip-updated", formatKitDisplayName(updated), enabled);
+        });
+    }
+
     // ==================== GUI / 物品发放 / 首次入服 ====================
 
     private void openEditorGui(@NotNull Player player, @NotNull KitDefinition kit) {
@@ -662,11 +702,12 @@ public final class KitModule extends EssModule {
                     playerClaimCache
                             .computeIfAbsent(player.getUniqueId(), k -> new ConcurrentHashMap<>())
                             .put(kit.name(), new KitRepository.ClaimRecord(1, now));
+                    boolean autoEquip = isAutoEquipEnabledForKit(kit);
                     mctx.runTask(player, () -> {
                         if (!player.isOnline()) {
                             return;
                         }
-                        deliverItemsOnEntityThread(player, items);
+                        deliverItemsOnEntityThread(player, items, autoEquip);
                         send(player, "first-join-granted", formatKitDisplayName(kit));
                     });
                 });
@@ -734,6 +775,18 @@ public final class KitModule extends EssModule {
         }
     }
 
+    private boolean isAutoEquipEnabledForKit(@NotNull KitDefinition kit) {
+        return kit.autoEquip() || moduleConfig().getBoolean("auto-equip.default-enabled", false);
+    }
+
+    private boolean isAutoEquipReplacePolicy() {
+        return "REPLACE".equalsIgnoreCase(moduleConfig().getString("auto-equip.conflict-policy", "EMPTY_ONLY"));
+    }
+
+    private boolean isAutoEquipIncludeOffhand() {
+        return moduleConfig().getBoolean("auto-equip.include-offhand", false);
+    }
+
     private static int countEmptyStorageSlots(@NotNull Player player) {
         int empty = 0;
         for (ItemStack slot : player.getInventory().getStorageContents()) {
@@ -745,22 +798,168 @@ public final class KitModule extends EssModule {
     }
 
     /**
-     * 在玩家实体线程发放物品，若背包满则安全掉落至玩家脚下。
+     * 计算发放本批物品所需的背包普通槽位数（可直接穿戴到空闲装备槽的装备不占普通背包格）。
+     */
+    private static int requiredStorageSlotsForDelivery(
+            @NotNull Player player,
+            @NotNull List<ItemStack> items,
+            boolean autoEquip,
+            boolean includeOffhand
+    ) {
+        if (!autoEquip) {
+            return items.size();
+        }
+        PlayerInventory inv = player.getInventory();
+        Set<EquipmentSlot> claimedSlots = EnumSet.noneOf(EquipmentSlot.class);
+        int required = 0;
+        for (ItemStack item : items) {
+            EquipmentSlot slot = resolveAutoEquipSlot(item, includeOffhand);
+            if (slot != null && !claimedSlots.contains(slot) && isAir(getEquipmentInSlot(inv, slot))) {
+                claimedSlots.add(slot);
+            } else {
+                required++;
+            }
+        }
+        return required;
+    }
+
+    /**
+     * 在玩家实体线程发放物品；开启自动穿戴时优先将可穿戴装备穿入对应装备槽，背包满则安全掉落至玩家脚下。
      *
      * @return 是否存在物品掉落到地上
      */
-    private static boolean deliverItemsOnEntityThread(@NotNull Player player, @NotNull List<ItemStack> items) {
+    private boolean deliverItemsOnEntityThread(
+            @NotNull Player player,
+            @NotNull List<ItemStack> items,
+            boolean autoEquip
+    ) {
         boolean anyDropped = false;
+        boolean replaceExisting = autoEquip && isAutoEquipReplacePolicy();
+        boolean includeOffhand = autoEquip && isAutoEquipIncludeOffhand();
+        PlayerInventory inv = player.getInventory();
+        Set<EquipmentSlot> equippedThisDelivery = EnumSet.noneOf(EquipmentSlot.class);
+
         for (ItemStack template : items) {
-            Map<Integer, ItemStack> overflow = player.getInventory().addItem(template.clone());
-            if (!overflow.isEmpty() && player.getWorld() != null) {
-                anyDropped = true;
-                for (ItemStack extra : overflow.values()) {
-                    player.getWorld().dropItemNaturally(player.getLocation(), extra);
+            ItemStack toDeliver = template.clone();
+            if (autoEquip) {
+                EquipmentSlot slot = resolveAutoEquipSlot(toDeliver, includeOffhand);
+                if (slot != null && !equippedThisDelivery.contains(slot)) {
+                    ItemStack current = getEquipmentInSlot(inv, slot);
+                    if (isAir(current)) {
+                        setEquipmentInSlot(inv, slot, toDeliver);
+                        equippedThisDelivery.add(slot);
+                        continue;
+                    }
+                    if (replaceExisting) {
+                        setEquipmentInSlot(inv, slot, toDeliver);
+                        equippedThisDelivery.add(slot);
+                        if (addOrDropItem(player, current)) {
+                            anyDropped = true;
+                        }
+                        continue;
+                    }
                 }
+            }
+            if (addOrDropItem(player, toDeliver)) {
+                anyDropped = true;
             }
         }
         return anyDropped;
+    }
+
+    private static boolean addOrDropItem(@NotNull Player player, @NotNull ItemStack item) {
+        Map<Integer, ItemStack> overflow = player.getInventory().addItem(item);
+        if (!overflow.isEmpty() && player.getWorld() != null) {
+            for (ItemStack extra : overflow.values()) {
+                player.getWorld().dropItemNaturally(player.getLocation(), extra);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * 解析物品对应的自动穿戴槽位：优先识别 MC 1.21.2+ / CraftEngine 原生 {@code equippable} 数据组件，
+     * 其次识别原版盔甲、鞘翅与可选盾牌；仅限单件物品（{@code amount == 1}），避免堆叠方块误戴头上。
+     */
+    @Nullable
+    static EquipmentSlot resolveAutoEquipSlot(@Nullable ItemStack item, boolean includeOffhand) {
+        if (isAir(item) || item.getAmount() != 1) {
+            return null;
+        }
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            try {
+                if (meta.hasEquippable()) {
+                    EquipmentSlot componentSlot = meta.getEquippable().getSlot();
+                    return filterAllowedEquipSlot(componentSlot, includeOffhand);
+                }
+            } catch (Throwable ignored) {
+                // 兼容未实现 Paper EquippableComponent 的精简测试桩，回退原版材质识别
+            }
+        }
+        Material type = item.getType();
+        String name = type.name();
+        if (name.endsWith("_HELMET")) {
+            return EquipmentSlot.HEAD;
+        }
+        if (name.endsWith("_CHESTPLATE") || type == Material.ELYTRA) {
+            return EquipmentSlot.CHEST;
+        }
+        if (name.endsWith("_LEGGINGS")) {
+            return EquipmentSlot.LEGS;
+        }
+        if (name.endsWith("_BOOTS")) {
+            return EquipmentSlot.FEET;
+        }
+        if (includeOffhand && type == Material.SHIELD) {
+            return EquipmentSlot.OFF_HAND;
+        }
+        return null;
+    }
+
+    @Nullable
+    private static EquipmentSlot filterAllowedEquipSlot(@Nullable EquipmentSlot slot, boolean includeOffhand) {
+        if (slot == null) {
+            return null;
+        }
+        return switch (slot) {
+            case HEAD, CHEST, LEGS, FEET -> slot;
+            case OFF_HAND -> includeOffhand ? EquipmentSlot.OFF_HAND : null;
+            default -> null;
+        };
+    }
+
+    @Nullable
+    private static ItemStack getEquipmentInSlot(@NotNull PlayerInventory inv, @NotNull EquipmentSlot slot) {
+        return switch (slot) {
+            case HEAD -> inv.getHelmet();
+            case CHEST -> inv.getChestplate();
+            case LEGS -> inv.getLeggings();
+            case FEET -> inv.getBoots();
+            case OFF_HAND -> inv.getItemInOffHand();
+            default -> null;
+        };
+    }
+
+    private static void setEquipmentInSlot(
+            @NotNull PlayerInventory inv,
+            @NotNull EquipmentSlot slot,
+            @NotNull ItemStack item
+    ) {
+        switch (slot) {
+            case HEAD -> inv.setHelmet(item);
+            case CHEST -> inv.setChestplate(item);
+            case LEGS -> inv.setLeggings(item);
+            case FEET -> inv.setBoots(item);
+            case OFF_HAND -> inv.setItemInOffHand(item);
+            default -> {
+            }
+        }
+    }
+
+    private static boolean isAir(@Nullable ItemStack item) {
+        return item == null || item.getType().isAir() || item.getAmount() <= 0;
     }
 
     // ==================== 内部事件监听器 ====================

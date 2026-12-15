@@ -108,6 +108,11 @@ public final class KitRepository {
                                 + "INDEX `idx_yess_kit_claims_kit` (`kit_name`)"
                                 + ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
                 )
+        ).step(
+                2,
+                "Add auto_equip column to kits table",
+                "ALTER TABLE `{prefix}kits` ADD COLUMN `auto_equip` INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE `{prefix}kits` ADD COLUMN `auto_equip` TINYINT(1) NOT NULL DEFAULT 0"
         ).migrate(database);
     }
 
@@ -115,7 +120,7 @@ public final class KitRepository {
 
     @NotNull
     public Map<String, KitDefinition> findAllKits() throws SQLException {
-        String sql = "SELECT `kit_name`,`display_name`,`permission`,`cooldown_seconds`,`max_claims`,`first_join`,`items_blob`,`updated_at` "
+        String sql = "SELECT `kit_name`,`display_name`,`permission`,`cooldown_seconds`,`max_claims`,`first_join`,`auto_equip`,`items_blob`,`updated_at` "
                 + "FROM `" + storage.table(TABLE_KITS) + "` ORDER BY `kit_name` ASC";
         return storage.database().withConnection(conn -> {
             Map<String, KitDefinition> map = new LinkedHashMap<>();
@@ -133,7 +138,7 @@ public final class KitRepository {
     @NotNull
     public CompletableFuture<Map<String, KitDefinition>> findAllKitsAsync() {
         return storage.supplyAsync(conn -> {
-            String sql = "SELECT `kit_name`,`display_name`,`permission`,`cooldown_seconds`,`max_claims`,`first_join`,`items_blob`,`updated_at` "
+            String sql = "SELECT `kit_name`,`display_name`,`permission`,`cooldown_seconds`,`max_claims`,`first_join`,`auto_equip`,`items_blob`,`updated_at` "
                     + "FROM `" + storage.table(TABLE_KITS) + "` ORDER BY `kit_name` ASC";
             Map<String, KitDefinition> map = new LinkedHashMap<>();
             try (PreparedStatement ps = conn.prepareStatement(sql);
@@ -150,7 +155,7 @@ public final class KitRepository {
     @NotNull
     public Optional<KitDefinition> findKit(@NotNull String rawName) throws SQLException {
         String name = KitDefinition.normalizeName(rawName);
-        String sql = "SELECT `kit_name`,`display_name`,`permission`,`cooldown_seconds`,`max_claims`,`first_join`,`items_blob`,`updated_at` "
+        String sql = "SELECT `kit_name`,`display_name`,`permission`,`cooldown_seconds`,`max_claims`,`first_join`,`auto_equip`,`items_blob`,`updated_at` "
                 + "FROM `" + storage.table(TABLE_KITS) + "` WHERE `kit_name`=?";
         return storage.database().withConnection(conn -> {
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -174,16 +179,16 @@ public final class KitRepository {
     private void saveKit(@NotNull Connection conn, @NotNull KitDefinition kit) throws SQLException {
         String table = storage.table(TABLE_KITS);
         String sql = storage.isMysql()
-                ? "INSERT INTO `" + table + "` (`kit_name`,`display_name`,`permission`,`cooldown_seconds`,`max_claims`,`first_join`,`items_blob`,`updated_at`) "
-                  + "VALUES (?,?,?,?,?,?,?,?) "
+                ? "INSERT INTO `" + table + "` (`kit_name`,`display_name`,`permission`,`cooldown_seconds`,`max_claims`,`first_join`,`auto_equip`,`items_blob`,`updated_at`) "
+                  + "VALUES (?,?,?,?,?,?,?,?,?) "
                   + "ON DUPLICATE KEY UPDATE `display_name`=VALUES(`display_name`),`permission`=VALUES(`permission`),"
                   + "`cooldown_seconds`=VALUES(`cooldown_seconds`),`max_claims`=VALUES(`max_claims`),"
-                  + "`first_join`=VALUES(`first_join`),`items_blob`=VALUES(`items_blob`),`updated_at`=VALUES(`updated_at`)"
-                : "INSERT INTO `" + table + "` (`kit_name`,`display_name`,`permission`,`cooldown_seconds`,`max_claims`,`first_join`,`items_blob`,`updated_at`) "
-                  + "VALUES (?,?,?,?,?,?,?,?) "
+                  + "`first_join`=VALUES(`first_join`),`auto_equip`=VALUES(`auto_equip`),`items_blob`=VALUES(`items_blob`),`updated_at`=VALUES(`updated_at`)"
+                : "INSERT INTO `" + table + "` (`kit_name`,`display_name`,`permission`,`cooldown_seconds`,`max_claims`,`first_join`,`auto_equip`,`items_blob`,`updated_at`) "
+                  + "VALUES (?,?,?,?,?,?,?,?,?) "
                   + "ON CONFLICT(`kit_name`) DO UPDATE SET `display_name`=excluded.`display_name`,`permission`=excluded.`permission`,"
                   + "`cooldown_seconds`=excluded.`cooldown_seconds`,`max_claims`=excluded.`max_claims`,"
-                  + "`first_join`=excluded.`first_join`,`items_blob`=excluded.`items_blob`,`updated_at`=excluded.`updated_at`";
+                  + "`first_join`=excluded.`first_join`,`auto_equip`=excluded.`auto_equip`,`items_blob`=excluded.`items_blob`,`updated_at`=excluded.`updated_at`";
 
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, kit.name());
@@ -192,8 +197,9 @@ public final class KitRepository {
             ps.setLong(4, kit.cooldownSeconds());
             ps.setInt(5, kit.maxClaims());
             ps.setInt(6, kit.firstJoin() ? 1 : 0);
-            ps.setString(7, kit.itemsBlob());
-            ps.setLong(8, kit.updatedAt());
+            ps.setInt(7, kit.autoEquip() ? 1 : 0);
+            ps.setString(8, kit.itemsBlob());
+            ps.setLong(9, kit.updatedAt());
             ps.executeUpdate();
         }
     }
@@ -406,6 +412,7 @@ public final class KitRepository {
                 rs.getLong("cooldown_seconds"),
                 rs.getInt("max_claims"),
                 rs.getInt("first_join") != 0,
+                rs.getInt("auto_equip") != 0,
                 rs.getString("items_blob"),
                 rs.getLong("updated_at")
         );

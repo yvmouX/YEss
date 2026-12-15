@@ -16,6 +16,7 @@ import java.util.regex.Pattern;
  * @param cooldownSeconds 领取冷却时间（秒，{@code 0} 表示无冷却）
  * @param maxClaims       每名玩家最大领取次数（{@code <= 0} 表示无限制）
  * @param firstJoin       是否首次入服自动发放
+ * @param autoEquip       发放时是否自动穿戴可装备物品（盔甲 / 鞘翅 / 可选副手）
  * @param itemsBlob       Base64 编码的物品序列化数据
  * @param updatedAt       最近更新时间戳（毫秒）
  */
@@ -26,6 +27,7 @@ public record KitDefinition(
         long cooldownSeconds,
         int maxClaims,
         boolean firstJoin,
+        boolean autoEquip,
         @NotNull String itemsBlob,
         long updatedAt
 ) {
@@ -52,21 +54,26 @@ public record KitDefinition(
 
     @NotNull
     public KitDefinition withItemsBlob(@NotNull String newBlob, long nowMillis) {
-        return new KitDefinition(name, displayName, permission, cooldownSeconds, maxClaims, firstJoin, newBlob, nowMillis);
+        return new KitDefinition(name, displayName, permission, cooldownSeconds, maxClaims, firstJoin, autoEquip, newBlob, nowMillis);
     }
 
     @NotNull
     public KitDefinition withCooldownSeconds(long newCooldownSeconds, long nowMillis) {
-        return new KitDefinition(name, displayName, permission, newCooldownSeconds, maxClaims, firstJoin, itemsBlob, nowMillis);
+        return new KitDefinition(name, displayName, permission, newCooldownSeconds, maxClaims, firstJoin, autoEquip, itemsBlob, nowMillis);
     }
 
     @NotNull
     public KitDefinition withMaxClaims(int newMaxClaims, long nowMillis) {
-        return new KitDefinition(name, displayName, permission, cooldownSeconds, newMaxClaims, firstJoin, itemsBlob, nowMillis);
+        return new KitDefinition(name, displayName, permission, cooldownSeconds, newMaxClaims, firstJoin, autoEquip, itemsBlob, nowMillis);
     }
 
     @NotNull
     public KitDefinition withFirstJoin(boolean newFirstJoin, long nowMillis) {
-        return new KitDefinition(name, displayName, permission, cooldownSeconds, maxClaims, newFirstJoin, itemsBlob, nowMillis);
+        return new KitDefinition(name, displayName, permission, cooldownSeconds, maxClaims, newFirstJoin, autoEquip, itemsBlob, nowMillis);
+    }
+
+    @NotNull
+    public KitDefinition withAutoEquip(boolean newAutoEquip, long nowMillis) {
+        return new KitDefinition(name, displayName, permission, cooldownSeconds, maxClaims, firstJoin, newAutoEquip, itemsBlob, nowMillis);
     }
 }

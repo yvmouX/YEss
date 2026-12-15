@@ -10,6 +10,17 @@ inventory-full-policy: DROP
 # 若为 true，领取每个礼包除了需要 yess.kit.use，还需满足礼包自定义权限（若未设置自定义权限则检查 yess.kit.claim.<礼包名>）
 require-per-kit-permission: false
 
+# 发放礼包时自动穿戴装备策略（适用于 /kit get、/kit give 与首次入服新手礼包；支持原版盔甲、鞘翅、盾牌及 MC 1.21.2+/CraftEngine 自定义 equippable 装备）
+auto-equip:
+  # 是否默认对所有礼包启用自动穿戴（false 时仅对通过 /kit setautoequip <礼包> true 开启的单个礼包生效）
+  default-enabled: false
+  # 对应装备槽已有穿戴物品时的冲突策略：
+  #   EMPTY_ONLY - 仅当对应装备槽为空时自动穿戴，已有穿戴则礼包装备放入背包（推荐，绝不顶掉已有装备）
+  #   REPLACE    - 强制穿戴礼包装备，原槽位已有装备自动退回背包（背包满时安全掉落脚下）
+  conflict-policy: EMPTY_ONLY
+  # 是否同时将盾牌或声明为副手槽位的装备自动装备至副手（false 则仅自动穿戴头盔/胸甲/护腿/靴子 4 个盔甲槽）
+  include-offhand: false
+
 gui:
   # 预览与编辑界面的行数（1~6 行，默认 6 行 = 54 格）
   rows: 6
@@ -23,7 +34,7 @@ first-join:
   delay-ticks: 20
 
 messages:
-  usage: "<gray>用法：<yellow>/kit [list|get|preview|create|edit|delete|give|setcooldown|setmax|setfirstjoin]</yellow>"
+  usage: "<gray>用法：<yellow>/kit [list|get|preview|create|edit|delete|give|setcooldown|setmax|setfirstjoin|setautoequip]</yellow>"
   invalid-name: "<red>礼包名称仅允许字母、数字、下划线和短横线（1~48 字符）。"
   not-found: "<red>礼包 <white>{0}</white> 不存在。"
   already-exists: "<red>礼包 <white>{0}</white> 已经存在。"
@@ -44,6 +55,7 @@ messages:
   cooldown-updated: "<green>已将礼包 <aqua>{0}</aqua> 的冷却时间设为 <yellow>{1}</yellow> 秒。"
   max-claims-updated: "<green>已将礼包 <aqua>{0}</aqua> 的最大领取次数设为 <yellow>{1}</yellow>（0 表示无限制）。"
   first-join-updated: "<green>已将礼包 <aqua>{0}</aqua> 的首次入服自动发放设为 <yellow>{1}</yellow>。"
+  auto-equip-updated: "<green>已将礼包 <aqua>{0}</aqua> 的发放自动穿戴装备设为 <yellow>{1}</yellow>。"
   list-header: "<dark_gray>========== <gradient:#38BDF8:#818CF8><bold>礼包列表 ({0})</bold></gradient> <dark_gray>=========="
   list-empty: "<gray>当前暂无任何可用礼包。"
   list-entry: "<gray>• <aqua>{0}</aqua> <dark_gray>({1}) {2} <click:run_command:'/kit preview {3}'><hover:show_text:'<gray>点击预览礼包内容'><yellow>[预览]</yellow></hover></click> <click:run_command:'/kit get {3}'><hover:show_text:'<gray>点击领取礼包'><green>[领取]</green></hover></click>"

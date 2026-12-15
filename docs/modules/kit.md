@@ -61,6 +61,7 @@ modules:
 | `/kit setcooldown <name> <seconds>` | — | 设置指定礼包的领取冷却秒数（`0` 表示无冷却） | `yess.kit.admin` | `op` | 玩家/控制台；自动跨服广播刷新 |
 | `/kit setmax <name> <count>` | — | 设置每名玩家的最大领取总次数（`0` 表示无限制） | `yess.kit.admin` | `op` | 玩家/控制台；自动跨服广播刷新 |
 | `/kit setfirstjoin <name> <true\|false>` | — | 切换该礼包是否在玩家全网首次入服时自动发放 | `yess.kit.admin` | `op` | 玩家/控制台；自动跨服广播刷新 |
+| `/kit setautoequip <name> <true\|false>` | — | 切换发放该礼包时是否自动穿戴盔甲/鞘翅/自定义装备（支持 `equippable` 组件与可选副手） | `yess.kit.admin` | `op` | 玩家/控制台；自动跨服广播刷新 |
 
 ### 单礼包独立领取权限规则
 
@@ -80,6 +81,9 @@ modules:
 | :--- | :--- | :--- | :--- |
 | `inventory-full-policy` | String | `DROP` | 领取礼包时背包空位不足的处理策略：<br>• `DROP`：多余物品安全自然掉落到玩家脚下<br>• `REJECT`：在扣次数前拒绝领取并提示所需空槽数，不消耗冷却与次数 |
 | `require-per-kit-permission` | Boolean | `false` | 是否强制为每个未自定义权限字段的礼包校验 `yess.kit.claim.<礼包名>` |
+| `auto-equip.default-enabled` | Boolean | `false` | 是否默认对所有礼包启用自动穿戴（`false` 时仅对经 `/kit setautoequip <name> true` 开启的单个礼包生效） |
+| `auto-equip.conflict-policy` | String | `EMPTY_ONLY` | 装备槽已有穿戴时的冲突策略：<br>• `EMPTY_ONLY`：仅空槽自动穿戴，已有装备则礼包装备放入背包（推荐）<br>• `REPLACE`：强制穿戴礼包装备，原槽位装备退回背包（满则掉落） |
+| `auto-equip.include-offhand` | Boolean | `false` | 是否同时自动将盾牌或声明为副手的装备放入副手槽（`false` 仅穿戴头/胸/腿/脚 4 个盔甲槽） |
 | `gui.rows` | Integer | `6` | 预览与编辑界面的容器行数（`1~6` 行，默认 `6` 行 = `54` 格） |
 | `gui.preview-title` | String | `"<dark_aqua>礼包预览：<white>{0}</white>"` | 预览 GUI 标题（支持 MiniMessage，`{0}` 为礼包展示名） |
 | `gui.editor-title` | String | `"<dark_green>编辑礼包：<white>{0}</white> <dark_gray>(关闭保存)"` | 编辑 GUI 标题（支持 MiniMessage，`{0}` 为礼包展示名） |
@@ -119,6 +123,7 @@ first-join:
 | `cooldown_seconds` | `INTEGER` / `BIGINT` | 冷却秒数（默认 `0`） |
 | `max_claims` | `INTEGER` / `INT` | 每名玩家最大领取次数（`0` 表示无限制） |
 | `first_join` | `INTEGER` / `TINYINT(1)` | 是否为首次入服自动发放新手礼包（`0`/`1`） |
+| `auto_equip` | `INTEGER` / `TINYINT(1)` | 发放时是否自动穿戴盔甲与自定义装备（`0`/`1`，Schema v2 自动无损迁移） |
 | `items_blob` | `TEXT` / `MEDIUMTEXT` | Paper 原生二进制序列化的 Base64 字符串（完整保留 NBT、组件、附魔、CraftEngine 自定义物品数据） |
 | `updated_at` | `INTEGER` / `BIGINT` | 最近更新毫秒时间戳 |
 
@@ -159,6 +164,7 @@ first-join:
 /kit create starter
 /kit setmax starter 1
 /kit setfirstjoin starter true
+/kit setautoequip starter true
 
 # 2. 创建每日 VIP 补给礼包（24 小时冷却 = 86400 秒，无总次数上限）：
 /kit create vip_daily
