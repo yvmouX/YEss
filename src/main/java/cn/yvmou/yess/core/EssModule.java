@@ -586,6 +586,20 @@ public abstract class EssModule extends PluginModule {
         return sender.hasPermission(permission) || sender.hasPermission("yess.admin");
     }
 
+    /**
+     * 显式权限判定（不因 {@code yess.admin} 或 OP 默认通配而放行）。
+     * <p>
+     * 适用于禁飞、禁鞘翅等在生存模式下对 OP 同样生效的世界限制绕过权限：
+     * 非 OP 走常规 {@link Player#hasPermission(String)}；OP 仅当该权限节点被显式设为 {@code true} 时放行。
+     * </p>
+     */
+    protected final boolean hasExplicitPermission(@NotNull Player player, @NotNull String permission) {
+        if (player.isPermissionSet(permission)) {
+            return player.hasPermission(permission);
+        }
+        return !player.isOp() && player.hasPermission(permission);
+    }
+
     protected final boolean requirePermission(@NotNull CommandSender sender, @NotNull String permission) {
         if (hasPermission(sender, permission)) {
             return true;

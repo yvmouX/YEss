@@ -6,7 +6,7 @@
 #   2. 玩家离开世界自动记录精准上次位置（下次进入默认回到上次位置，--spawn 强制回世界出生点）
 #   3. 全网世界目录自动心跳同步与可视化箱子 GUI 导航菜单（/world gui /worlds）
 #   4. 进入 / 首次进入 / 离开世界动作链（[delay:<ticks>] [console] [player] [message] [actionbar] [title] [sound]）
-#   5. 分世界规则控制（准入权限、强制游戏模式、禁飞、禁用命令、禁 PvP、禁饥饿、禁伤害）
+#   5. 分世界规则控制（准入权限、强制游戏模式、禁飞、禁鞘翅、禁用命令、禁 PvP、禁饥饿、禁伤害）
 # ==============================================================================
 
 # 未填写世界描述时的默认展示文本
@@ -33,6 +33,8 @@ cross-server:
 rules:
   # 禁止飞行（allow-fly: false）时，是否对创造模式与旁观模式自动放行
   allow-fly-bypass-creative: true
+  # 禁止鞘翅滑翔（allow-elytra: false）时，是否对创造模式与旁观模式自动放行
+  allow-elytra-bypass-creative: true
   # 玩家正常登录本服时，是否也触发所在世界的 on-enter / on-first-enter 动作链
   trigger-enter-on-join: true
   # 玩家离线退出服务器时，是否触发当前世界的 on-leave 动作链
@@ -74,6 +76,8 @@ defaults:
   forced-gamemode: "NONE"
   # 飞行控制（NONE 表示不干预；true=进入允许飞行；false=禁止飞行并关闭当前飞行）
   allow-fly: "NONE"
+  # 鞘翅滑翔控制（NONE 表示不干预；true=允许鞘翅；false=禁止鞘翅滑翔与烟花推进）
+  allow-elytra: "NONE"
   # PvP 控制（NONE 或 true=允许 PvP；false=禁止玩家互打与有害药水）
   pvp: "NONE"
   # 是否关闭饥饿消耗
@@ -139,6 +143,7 @@ worlds:
   #   require-permission: false
   #   forced-gamemode: "SURVIVAL"
   #   allow-fly: false
+  #   allow-elytra: false
   #   pvp: false
   #   disable-hunger: false
   #   disable-damage: false
@@ -178,6 +183,7 @@ messages:
   clearpos-all-self: "<green>已清除你全部世界的上次位置记录（共 <white>{0}</white> 条）。"
   clearpos-all-other: "<green>已清除玩家 <white>{0}</white> 全部世界的上次位置记录（共 <white>{1}</white> 条）。"
   fly-disabled: "<red>世界 <white>{0}</white> 禁止飞行。"
+  elytra-disabled: "<red>世界 <white>{0}</white> 禁止使用鞘翅飞行。"
   command-blocked: "<red>世界 <white>{0}</white> 禁止执行命令 <yellow>{1}</yellow>。"
   pvp-disabled: "<red>世界 <white>{0}</white> 已关闭 PvP 保护。"
   help-header: "<dark_gray>========== <gradient:#38BDF8:#818CF8><bold>YEss 世界管理帮助</bold></gradient> <dark_gray>=========="

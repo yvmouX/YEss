@@ -14,7 +14,7 @@
   - **精准记忆每个世界离开位置**：玩家离开任意允许记录的世界（跨世界传送、跨服切服、离线退出或模块热停用）时自动异步持久化精准坐标与朝向；下次使用 `/world <目标>` 默认回到上次离开位置，附带 `--spawn` 或使用 `/world spawn` 则强制回到世界出生点。支持全局不记录黑名单 `last-location-blacklist` 与单世界开关 `remember-last-location`。
   - **独立世界出生点与跨服同步**：管理员可通过 `/world setspawn` 为每个世界设定高精度独立出生点（支持 `yaw`/`pitch`），写入 `{prefix}world_spawns` 并即时广播至全网所有子服，可选同步更新原版 `World#setSpawnLocation`。
   - **进入 / 首次进入 / 离开世界动作链**：支持按世界独立配置 `on-enter`、`on-first-enter` 与 `on-leave` 动作链，内置 `[delay:<ticks>]`、`[console]`、`[player]`、`[message]`、`[actionbar]`、`[title]`、`[sound]` 全部语法与变量/PAPI 展开，100% 遵循 Paper / Folia / Canvas 线程模型；其中 `on-first-enter` 通过 `{prefix}world_visits` 实现全网原子去重。
-  - **精细单世界规则控制**：按世界覆盖准入权限（`require-permission`）、强制游戏模式（`forced-gamemode`）、飞行控制（`allow-fly`）、禁 PvP（`pvp: false`，完整覆盖近战、投射物、有害喷溅药水、滞留药水云 `AreaEffectCloudApplyEvent`、火焰弓/火焰附加点燃 `EntityCombustByEntityEvent`、点燃 TNT、唤魔者尖牙、闪电及可选驯服宠物）、禁全部伤害（`disable-damage`，含防着火 `EntityCombustEvent` 与滞留有害药水云）、禁饥饿消耗（`disable-hunger`）与禁用命令（`blocked-commands`，支持多词子命令、自动折叠连续空白并拦截 `plugin:cmd` 命名空间绕过）。
+  - **精细单世界规则控制**：按世界覆盖准入权限（`require-permission`）、强制游戏模式（`forced-gamemode`）、飞行控制（`allow-fly`）、鞘翅滑翔控制（`allow-elytra`，同步拦截 `EntityToggleGlideEvent` 起飞、`PlayerElytraBoostEvent` 烟花推进且不消耗烟花，并在空中切入/重连/热重载强制收翼时给予 3 秒缓降防摔）、禁 PvP（`pvp: false`，完整覆盖近战、投射物、有害喷溅药水、滞留药水云 `AreaEffectCloudApplyEvent`、火焰弓/火焰附加点燃 `EntityCombustByEntityEvent`、点燃 TNT、唤魔者尖牙、闪电及可选驯服宠物）、禁全部伤害（`disable-damage`，含防着火 `EntityCombustEvent` 与滞留有害药水云）、禁饥饿消耗（`disable-hunger`）与禁用命令（`blocked-commands`，支持多词子命令、自动折叠连续空白并拦截 `plugin:cmd` 命名空间绕过）。
   - **全网目录同步与可视化分页 GUI 菜单**：自动定时向群组广播本服世界清单（名称、别名、简介、图标、维度、出生点、在线人数与可见性）；玩家可通过 `/world gui`（或开启 `gui.open-on-worlds-command: true` 后使用 `/worlds`）打开自动分页箱子导航菜单——**左键点击传送至上次位置，右键点击强制前往世界出生点**。
 - **与 `Worlds` / `Multiverse-Core` 共存建议**：
   - **默认零冲突**：只要 `config.yml` 中 `modules.world` 保持 `false`，YEss 不会注册 `/world`、`/worlds` 或任何事件监听器与数据表。
@@ -89,7 +89,7 @@ modules:
 
 ### 完整权限节点表
 
-> 所有模块权限均受核心超级管理员权限 `yess.admin`（默认 `op`）自动放行。
+> 除特殊注明的显式绕过权限（`yess.world.bypass.fly`、`yess.world.bypass.elytra`）外，常规模块权限均受核心超级管理员权限 `yess.admin`（默认 `op`）自动放行。
 
 | 分类 | 权限节点 | 默认权限 | 功能说明 |
 | :--- | :--- | :--- | :--- |
@@ -108,7 +108,8 @@ modules:
 | 绕过权限 | `yess.world.bypass.warmup` | `op`（仅检查，`yess.admin` 放行） | 跳过世界传送的读条预热等待（同时兼容核心全局 `yess.teleport.bypass.warmup`） |
 | 绕过权限 | `yess.world.bypass.cooldown` | `op`（仅检查，`yess.admin` 放行） | 忽略世界传送冷却时间（同时兼容核心全局 `yess.teleport.bypass.cooldown`） |
 | 绕过权限 | `yess.world.bypass.gamemode` | `op`（仅检查，`yess.admin` 放行） | 进入配置了 `forced-gamemode` 的世界时保留原游戏模式，不被强制切换 |
-| 绕过权限 | `yess.world.bypass.fly` | `op`（仅检查，`yess.admin` 放行） | 在配置了 `allow-fly: false` 的禁飞世界中仍允许飞行 |
+| 绕过权限 | `yess.world.bypass.fly` | `false`（**仅显式授予，生存 OP 不自动放行**） | 在配置了 `allow-fly: false` 的禁飞世界中绕过禁飞限制；未显式授予时，生存/冒险模式 OP 同样被禁飞（创造/旁观模式受 `rules.allow-fly-bypass-creative` 控制） |
+| 绕过权限 | `yess.world.bypass.elytra` | `false`（**仅显式授予，生存 OP 不自动放行**） | 在配置了 `allow-elytra: false` 的禁鞘翅世界中绕过禁鞘翅与烟花推进限制；未显式授予时，生存/冒险模式 OP 同样被拦截（创造/旁观模式受 `rules.allow-elytra-bypass-creative` 控制） |
 | 绕过权限 | `yess.world.bypass.commands` | `op`（仅检查，`yess.admin` 放行） | 绕过世界的 `blocked-commands` 禁用命令拦截 |
 | 可见性权限 | `yess.world.seehidden` | `op`（仅检查，`yess.admin` 放行） | 在 `/world list`、`/worlds`、`/world gui` 与命令 Tab 补全中看到标记了 `hidden: true` 的隐藏世界 |
 
@@ -128,7 +129,8 @@ modules:
 | `cross-server.catalog-timeout-seconds` | Integer | `90` | 远端子服世界目录过期淘汰超时（秒，最小自动不低于 `2 * catalog-sync-interval-seconds`） |
 | `cross-server.resolve-timeout-ms` | Integer | `3000` | 冷启动尚未收到远端目录且数据库无出生点时，发起跨服按需出生点解析的最大等待时间（毫秒，最小 `500`） |
 | `rules.allow-fly-bypass-creative` | Boolean | `true` | 当世界设置了 `allow-fly: false` 时，是否自动对创造模式（`CREATIVE`）与旁观模式（`SPECTATOR`）玩家放行飞行 |
-| `rules.trigger-enter-on-join` | Boolean | `true` | 玩家正常登录本服时，是否触发当前所在世界的 `on-enter` / `on-first-enter` 动作链（强制模式与禁飞规则始终应用；登录流程通过 `awaitJoinSettlement` 统一等待跨服票据查库与 `spawn` 首登/入服回主城重定向 settle 后再触发，零竞态） |
+| `rules.allow-elytra-bypass-creative` | Boolean | `true` | 当世界设置了 `allow-elytra: false` 时，是否自动对创造模式（`CREATIVE`）与旁观模式（`SPECTATOR`）玩家放行鞘翅滑翔与烟花推进 |
+| `rules.trigger-enter-on-join` | Boolean | `true` | 玩家正常登录本服时，是否触发当前所在世界的 `on-enter` / `on-first-enter` 动作链（强制模式、禁飞与禁鞘翅规则始终应用；登录流程通过 `awaitJoinSettlement` 统一等待跨服票据查库与 `spawn` 首登/入服回主城重定向 settle 后再触发，零竞态） |
 | `rules.trigger-leave-on-quit` | Boolean | `false` | 玩家离线退出服务器时，是否触发当前所在世界的 `on-leave` 动作链（离线离开坐标记录不受此项影响，只要允许记忆即自动保存） |
 | `rules.protect-pets-in-no-pvp` | Boolean | `true` | 在 `pvp: false` 的世界中，是否同时拦截驯服宠物（如狼）攻击其他玩家 |
 | `rules.notify-cooldown-seconds` | Integer | `2` | 规则拦截提示（无准入权限、禁飞、禁用命令、禁 PvP）的防刷屏冷却（秒，`0` 表示不冷却） |
@@ -160,6 +162,7 @@ modules:
 | `defaults.require-permission` | Boolean | `false` | 是否要求准入权限 `yess.world.access.<world_or_alias>`（或 `yess.world.access.*`） |
 | `defaults.forced-gamemode` | String | `"NONE"` | 进入世界后强制切换的游戏模式：`NONE`/`DEFAULT`/`OFF` 不干预；支持 `SURVIVAL`（`0`/`S`）、`CREATIVE`（`1`/`C`）、`ADVENTURE`（`2`/`A`）、`SPECTATOR`（`3`/`SP`） |
 | `defaults.allow-fly` | String / Boolean | `"NONE"` | 飞行控制：`NONE`/`DEFAULT`/`INHERIT` 不干预；`true` 进入时开启允许飞行；`false` 进入时立即落地取消飞行并拦截起飞（`PlayerToggleFlightEvent`） |
+| `defaults.allow-elytra` | String / Boolean | `"NONE"` | 鞘翅滑翔控制：`NONE`/`DEFAULT`/`INHERIT` 不干预；`true` 允许鞘翅；`false` 拦截起飞（`EntityToggleGlideEvent`）与烟花推进（`PlayerElytraBoostEvent`，且不消耗烟花），空中切入/重连/切换至生存模式或热重载时立即收翼并给予 3 秒缓降防摔 |
 | `defaults.pvp` | String / Boolean | `"NONE"` | PvP 控制：`NONE` 或 `true` 允许 PvP；`false` 禁止玩家间近战、投射物、16 种有害喷溅药水、滞留有害药水云（`AreaEffectCloudApplyEvent` 效果剥离）、火焰弓/火焰附加点燃（`EntityCombustByEntityEvent`）、点燃 TNT、唤魔者尖牙、闪电及（可选）驯服宠物互伤 |
 | `defaults.disable-hunger` | Boolean | `false` | 是否禁止饱食度下降（仅拦截 `FoodLevelChangeEvent` 饱食度降低，仍允许正常进食恢复） |
 | `defaults.disable-damage` | Boolean | `false` | 是否免疫玩家受到的所有伤害（含摔落、火焰、怪物、PvP、有害喷溅药水、滞留有害药水云以及 `EntityCombustEvent` 玩家着火拦截） |
@@ -194,6 +197,7 @@ modules:
 | `require-permission` | Boolean / `"NONE"` | 继承 `defaults` | 覆写准入权限开关（远端静态映射与远端目录合并时以静态显式覆写优先） |
 | `forced-gamemode` | String | 继承 `defaults` | 覆写强制游戏模式（设 `"NONE"` 可显式取消全局默认强制模式；仅对本服世界生效，跨服世界规则由目标子服本地配置生效） |
 | `allow-fly` | Boolean / `"NONE"` | 继承 `defaults` | 覆写飞行控制 |
+| `allow-elytra` | Boolean / `"NONE"` | 继承 `defaults` | 覆写鞘翅滑翔控制 |
 | `pvp` | Boolean / `"NONE"` | 继承 `defaults` | 覆写 PvP 控制 |
 | `disable-hunger` | Boolean / `"NONE"` | 继承 `defaults` | 覆写禁饥饿开关 |
 | `disable-damage` | Boolean / `"NONE"` | 继承 `defaults` | 覆写禁伤害开关 |
@@ -205,7 +209,7 @@ modules:
 
 ### 4.5 模块专属提示消息（`messages.*`）
 
-`modules/world.yml` 的 `messages:` 节点内建全部 32 条模块提示消息（覆盖未找到/不可达/无可用世界/无准入权限/冷却/设出生点/本服与跨服传送反馈/管理员强传/上次位置查删/禁飞/禁命令/禁 PvP/帮助/列表/详情），全部支持 MiniMessage 富文本与 `{0}`~`{6}` 占位参数：
+`modules/world.yml` 的 `messages:` 节点内建全部 33 条模块提示消息（覆盖未找到/不可达/无可用世界/无准入权限/冷却/设出生点/本服与跨服传送反馈/管理员强传/上次位置查删/禁飞/禁鞘翅 `elytra-disabled`/禁命令/禁 PvP/帮助/列表/详情），全部支持 MiniMessage 富文本与 `{0}`~`{6}` 占位参数：
 
 - **前缀控制**：默认省略 `messages.prefix` 时自动继承核心语言文件的 `prefix`；若显式设置 `messages.prefix: ""` 则不附加前缀，设置自定义文本则使用该前缀（`help-*`、`list-*`、`info-*` 固定无前缀输出）。
 - **静默禁用单条提示**：将任意 `messages.<key>` 显式设为 `""`（空字符串或纯空白）即可彻底静默跳过该条提示（不发前缀、不发空行、不回退默认文案）。**切勿删除该键或设为 `null`**，否则会自动回退 JAR 内置默认文案。
@@ -466,7 +470,7 @@ worlds:
       - "[actionbar] <gray>当前大厅在线：<green>%yess_world_players_lobby% <gray>| 全网在线：<aqua>%yess_online_network%"
 ```
 
-> 建筑师或管理员如需在大厅保持生存/创造与飞行，只需在 LuckPerms 授予 `yess.world.bypass.gamemode` 与 `yess.world.bypass.fly`（或 `yess.admin`）。
+> 建筑师或管理员如需在大厅以生存模式保留飞行或鞘翅，需在 LuckPerms 显式授予 `yess.world.bypass.gamemode`、`yess.world.bypass.fly` / `yess.world.bypass.elytra`（注意：为防 OP 在生存模式误绕过禁飞/禁鞘翅，`yess.world.bypass.fly` 与 `yess.world.bypass.elytra` 默认 `false` 且不随 `yess.admin` 或 OP 自动放行；切换至创造/旁观模式则默认放行）。
 
 ---
 

@@ -1,6 +1,7 @@
 package cn.yvmou.yess.module.world;
 
 import cn.yvmou.yess.module.team.TeamFriendlyFireListener;
+import com.destroystokyo.paper.event.player.PlayerElytraBoostEvent;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.AreaEffectCloud;
@@ -14,12 +15,14 @@ import org.bukkit.event.entity.EntityCombustByEntityEvent;
 import org.bukkit.event.entity.EntityCombustEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityToggleGlideEvent;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
 import org.bukkit.event.entity.PotionSplashEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
@@ -40,7 +43,7 @@ import java.util.Set;
  * 覆盖：
  * <ul>
  *     <li>上次位置精准捕获：{@link PlayerTeleportEvent}（MONITOR 捕获离开前的 {@code event.getFrom()}，绝不在 {@link PlayerChangedWorldEvent} 误存新世界坐标）与 {@link PlayerQuitEvent}</li>
- *     <li>进出世界动作链与规则：准入权限拦截、强制游戏模式、禁飞、禁用命令、禁 PvP（含投射物/药水/TNT/宠物）、禁伤害、禁饥饿</li>
+ *     <li>进出世界动作链与规则：准入权限拦截、强制游戏模式、禁飞、禁鞘翅、禁用命令、禁 PvP（含投射物/药水/TNT/宠物）、禁伤害、禁饥饿</li>
  *     <li>世界选择 GUI 点击/拖拽保护与翻页/左右键传送交互</li>
  * </ul>
  * </p>
@@ -187,6 +190,44 @@ final class WorldRulesListener implements Listener {
             player.setAllowFlight(false);
             module.notifyFlightBlocked(player, world.getName());
         }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onToggleGlide(EntityToggleGlideEvent event) {
+        if (!(event.getEntity() instanceof Player player) || !event.isGliding()) {
+            return;
+        }
+        World world = player.getWorld();
+        if (world == null) {
+            return;
+        }
+        if (!module.isElytraAllowedForPlayer(player, world.getName())) {
+            event.setCancelled(true);
+            player.setGliding(false);
+            module.notifyElytraBlocked(player, world.getName());
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onElytraBoost(PlayerElytraBoostEvent event) {
+        Player player = event.getPlayer();
+        World world = player.getWorld();
+        if (world == null) {
+            return;
+        }
+        if (!module.isElytraAllowedForPlayer(player, world.getName())) {
+            event.setCancelled(true);
+            event.setShouldConsume(false);
+            if (player.isGliding()) {
+                player.setGliding(false);
+            }
+            module.notifyElytraBlocked(player, world.getName());
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onGameModeChange(PlayerGameModeChangeEvent event) {
+        module.handleGameModeChange(event.getPlayer(), event.getNewGameMode());
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)

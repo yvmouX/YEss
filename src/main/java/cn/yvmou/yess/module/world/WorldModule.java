@@ -28,6 +28,8 @@ import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -67,6 +69,7 @@ public final class WorldModule extends EssModule {
     public static final String PERM_BYPASS_COOLDOWN = "yess.world.bypass.cooldown";
     public static final String PERM_BYPASS_GAMEMODE = "yess.world.bypass.gamemode";
     public static final String PERM_BYPASS_FLY = "yess.world.bypass.fly";
+    public static final String PERM_BYPASS_ELYTRA = "yess.world.bypass.elytra";
     public static final String PERM_BYPASS_COMMANDS = "yess.world.bypass.commands";
     public static final String PERM_SEE_HIDDEN = "yess.world.seehidden";
 
@@ -172,6 +175,7 @@ public final class WorldModule extends EssModule {
         ModuleContext ctx = getContext();
         if (ctx != null) {
             restartCatalogSyncTask(ctx);
+            enforceFlightAndElytraForOnlinePlayers(ctx);
         }
         broadcastLocalCatalog(null);
     }
@@ -434,10 +438,12 @@ public final class WorldModule extends EssModule {
             WorldConfig.EffectiveWorldRules rules = config.rulesForWorld(target.world());
             sendPlain(sender, "info-line", "记忆上次位置", rules.rememberLastLocation() ? "开启" : "关闭");
             sendPlain(sender, "info-line", "准入权限", rules.requirePermission() ? PERM_ACCESS_PREFIX + target.world().toLowerCase(Locale.ROOT) : "开放");
-            sendPlain(sender, "info-line", "强制模式 / 飞行",
+            sendPlain(sender, "info-line", "强制模式 / 飞行 / 鞘翅",
                     (rules.forcedGameMode() != null ? rules.forcedGameMode().name() : "不限")
                             + " / "
-                            + (rules.allowFly() == null ? "默认" : (rules.allowFly() ? "允许" : "禁止")));
+                            + (rules.allowFly() == null ? "默认" : (rules.allowFly() ? "允许" : "禁止"))
+                            + " / "
+                            + (rules.allowElytra() == null ? "默认" : (rules.allowElytra() ? "允许" : "禁止")));
             sendPlain(sender, "info-line", "PvP / 饥饿 / 伤害",
                     (Boolean.FALSE.equals(rules.pvp()) ? "禁止" : "允许")
                             + " / " + (rules.disableHunger() ? "关闭" : "正常")
@@ -1272,19 +1278,101 @@ public final class WorldModule extends EssModule {
         }
         Boolean allowFly = rules.allowFly();
         if (Boolean.FALSE.equals(allowFly)) {
-            if (!isFlightAllowedForPlayer(player, rules.worldName())) {
-                if (player.isFlying()) {
-                    player.setFlying(false);
-                }
-                if (player.getAllowFlight()) {
-                    player.setAllowFlight(false);
-                }
-            }
+            enforceFlightDisabledOnEntityThread(player, rules.worldName());
         } else if (Boolean.TRUE.equals(allowFly)) {
             if (!player.getAllowFlight()) {
                 player.setAllowFlight(true);
             }
         }
+        if (Boolean.FALSE.equals(rules.allowElytra())) {
+            enforceElytraDisabledOnEntityThread(player, rules.worldName());
+        }
+    }
+
+    private void enforceFlightDisabledOnEntityThread(@NotNull Player player, @NotNull String worldName) {
+        if (!isFlightAllowedForPlayer(player, worldName)) {
+            if (player.isFlying()) {
+                player.setFlying(false);
+            }
+            if (player.getAllowFlight()) {
+                player.setAllowFlight(false);
+            }
+        }
+    }
+
+    private void enforceElytraDisabledOnEntityThread(@NotNull Player player, @NotNull String worldName) {
+        if (!isElytraAllowedForPlayer(player, worldName) && player.isGliding()) {
+            player.setGliding(false);
+            if (!isPlayerOnGround(player)) {
+                player.addPotionEffect(new PotionEffect(
+                        PotionEffectType.SLOW_FALLING,
+                        3 * 20,
+                        0,
+                        true,
+                        false,
+                        false
+                ));
+            }
+            notifyElytraBlocked(player, worldName);
+        }
+    }
+
+    private void enforceFlightAndElytraForOnlinePlayers(@NotNull ModuleContext context) {
+        if (Bukkit.getServer() == null) {
+            return;
+        }
+        for (Player online : Bukkit.getOnlinePlayers()) {
+            if (!online.isOnline()) {
+                continue;
+            }
+            context.runTask(online, () -> {
+                if (!isEnabled() || !online.isOnline()) {
+                    return;
+                }
+                World world = online.getWorld();
+                if (world == null) {
+                    return;
+                }
+                WorldConfig.EffectiveWorldRules rules = config.rulesForWorld(world.getName());
+                if (Boolean.FALSE.equals(rules.allowFly())) {
+                    enforceFlightDisabledOnEntityThread(online, rules.worldName());
+                }
+                if (Boolean.FALSE.equals(rules.allowElytra())) {
+                    enforceElytraDisabledOnEntityThread(online, rules.worldName());
+                }
+            });
+        }
+    }
+
+    void handleGameModeChange(@NotNull Player player, @NotNull GameMode newMode) {
+        if (newMode != GameMode.SURVIVAL && newMode != GameMode.ADVENTURE) {
+            return;
+        }
+        ModuleContext mc = getContext();
+        if (mc == null || !isEnabled()) {
+            return;
+        }
+        mc.runLater(player, () -> {
+            if (!isEnabled() || !player.isOnline()) {
+                return;
+            }
+            World world = player.getWorld();
+            if (world == null) {
+                return;
+            }
+            WorldConfig.EffectiveWorldRules rules = config.rulesForWorld(world.getName());
+            if (Boolean.FALSE.equals(rules.allowFly())) {
+                enforceFlightDisabledOnEntityThread(player, rules.worldName());
+            }
+            if (Boolean.FALSE.equals(rules.allowElytra())) {
+                enforceElytraDisabledOnEntityThread(player, rules.worldName());
+            }
+        }, 1L);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static boolean isPlayerOnGround(@NotNull Player player) {
+        return player.isOnGround();
     }
 
     // ==================== 世界规则判定辅助（供 Listener 与单测复用） ====================
@@ -1333,16 +1421,27 @@ public final class WorldModule extends EssModule {
         if (!Boolean.FALSE.equals(rules.allowFly())) {
             return true;
         }
-        if (hasPermission(player, PERM_BYPASS_FLY)) {
-            return true;
-        }
         if (config.allowFlyBypassCreative()) {
             GameMode gm = player.getGameMode();
             if (gm == GameMode.CREATIVE || gm == GameMode.SPECTATOR) {
                 return true;
             }
         }
-        return false;
+        return hasExplicitPermission(player, PERM_BYPASS_FLY);
+    }
+
+    public boolean isElytraAllowedForPlayer(@NotNull Player player, @NotNull String worldName) {
+        WorldConfig.EffectiveWorldRules rules = config.rulesForWorld(worldName);
+        if (!Boolean.FALSE.equals(rules.allowElytra())) {
+            return true;
+        }
+        if (config.allowElytraBypassCreative()) {
+            GameMode gm = player.getGameMode();
+            if (gm == GameMode.CREATIVE || gm == GameMode.SPECTATOR) {
+                return true;
+            }
+        }
+        return hasExplicitPermission(player, PERM_BYPASS_ELYTRA);
     }
 
     public boolean isCommandBlockedForPlayer(@NotNull Player player, @NotNull String worldName, @NotNull String rawMessage) {
@@ -1374,6 +1473,12 @@ public final class WorldModule extends EssModule {
     void notifyFlightBlocked(@NotNull Player player, @NotNull String worldName) {
         if (shouldNotify(player.getUniqueId())) {
             send(player, "fly-disabled", formatWorldDisplayName(config.rulesForWorld(worldName).displayName()));
+        }
+    }
+
+    void notifyElytraBlocked(@NotNull Player player, @NotNull String worldName) {
+        if (shouldNotify(player.getUniqueId())) {
+            send(player, "elytra-disabled", formatWorldDisplayName(config.rulesForWorld(worldName).displayName()));
         }
     }
 

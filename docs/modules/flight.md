@@ -90,7 +90,7 @@ modules:
 
 ### 完整权限节点表
 
-> 所有常规命令与绕过权限均受核心超级管理员权限 `yess.admin`（默认 `op`）自动放行；**但权限组节点 `yess.flight.group.<group>` 与无限能量节点 `yess.flight.infinite` 启用了 OP 防误判机制**（详见下方提示）。
+> 所有常规命令权限均受核心超级管理员权限 `yess.admin`（默认 `op`）自动放行；**但世界禁飞绕过节点 `yess.flight.bypass.world`、权限组节点 `yess.flight.group.<group>` 与无限能量节点 `yess.flight.infinite` 均启用了 OP 防误判机制（仅显式授予生效，不随 OP 或 `yess.admin` 自动放行）**。
 
 | 分类 | 权限节点 | 默认权限 | 功能说明 |
 | :--- | :--- | :--- | :--- |
@@ -101,7 +101,7 @@ modules:
 | 基础权限 | `yess.flight.buy` | `true` | 使用 `/flight buy <amount>` 通过 Vault 金币购买额外飞行能量 |
 | 管理权限 | `yess.flight.others` | `op` | 切换其他玩家飞行状态（`/flight toggle <player>`、`/fly <player>`）与查询他人状态（`/flight status <player>`） |
 | 管理权限 | `yess.flight.admin` | `op` | 使用 `/flight give`、`take`、`set`、`reset` 管理在线或离线玩家飞行能量 |
-| 绕过权限 | `yess.flight.bypass.world` | `op` | 绕过 `modules/flight.yml` 中 `worlds.mode` / `blacklist` / `whitelist` 的世界禁飞限制（若由 `world` 模块 `allow-fly: false` 禁飞，需 `yess.world.bypass.fly`） |
+| 绕过权限 | `yess.flight.bypass.world` | `false`（**仅显式授予，生存 OP 不自动放行**） | 绕过 `modules/flight.yml` 中 `worlds.mode` / `blacklist` / `whitelist` 的世界禁飞限制；创造/旁观模式不受此限制（若同时由 `world` 模块 `allow-fly: false` 禁飞，还需显式授予 `yess.world.bypass.fly`） |
 | 绕过权限 | `yess.flight.bypass.combat` | `op` | 免疫 PvP/PvE 受击强制中断飞行与战斗冷却限制 |
 | 特殊配额 | `yess.flight.infinite` | **仅显式授予（OP 不自动生效）** | 直接赋予玩家无限飞行能量（不消耗能量、显示无限能量条与 `%yess_flight_status% = infinite`） |
 | 权限分组 | `yess.flight.group.<group>` | **仅显式授予（OP 不自动生效）** | 将玩家归属至 `modules/flight.yml` 的 `groups.<group>` 档位（`<group>` 自动转小写）；玩家同时拥有多个组权限时按 **`priority` 数值最小优先** |
@@ -109,9 +109,9 @@ modules:
 > [!IMPORTANT]
 > **OP 防误判机制说明（`FlightConfig#hasExplicitOrNonOpPermission`）**
 > 在 Bukkit / Paper 中，OP 玩家默认对任何未显式配置的权限检查返回 `true`。若不做隔离，服主或管理员以 OP 身份进服测试时会被瞬间误判为 `infinite` 或最高优先级 VIP 组，无法验证普通玩家的耗能与界面体验。
-> 因此，本模块在判定 `yess.flight.group.<group>` 与 `yess.flight.infinite` 时：
+> 因此，本模块在判定 `yess.flight.bypass.world`、`yess.flight.group.<group>` 与 `yess.flight.infinite` 时：
 > - **非 OP 玩家**：走常规 `player.hasPermission(perm)`；
-> - **OP 玩家**：仅当权限插件（如 LuckPerms）对该节点**显式配置为 `true`（`player.isPermissionSet(perm) == true`）**时才生效，否则自然落入 `default` 组。
+> - **OP 玩家**：仅当权限插件（如 LuckPerms）对该节点**显式配置为 `true`（`player.isPermissionSet(perm) == true`）**时才生效，否则不会因 OP 或 `yess.admin` 自动绕过世界禁飞或落入高档位组。
 > 如需让 OP 管理员拥有无限飞行能量，请显式执行：
 > ```text
 > /lp user <管理员名> permission set yess.flight.infinite true

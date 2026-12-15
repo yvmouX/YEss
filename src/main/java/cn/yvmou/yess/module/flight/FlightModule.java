@@ -2486,7 +2486,10 @@ public final class FlightModule extends EssModule {
     }
 
     private boolean isFlightBlockedInWorld(@NotNull Player player, @NotNull String worldName, @NotNull FlightConfig cfg) {
-        if (!hasPermission(player, PERM_BYPASS_WORLD) && !cfg.worlds().isWorldAllowed(worldName)) {
+        if (!isSurvivalOrAdventureMode(player.getGameMode())) {
+            return false;
+        }
+        if (!hasExplicitPermission(player, PERM_BYPASS_WORLD) && !cfg.worlds().isWorldAllowed(worldName)) {
             return true;
         }
         // 和谐共存：若 world 模块已启用且该世界配置了 allow-fly: false，绝不越权覆盖

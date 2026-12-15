@@ -49,3 +49,12 @@ permissions:
   yess.teleport.bypass.cooldown:
     description: 忽略传送冷却时间
     default: op
+  yess.world.bypass.fly:
+    description: 在禁止飞行的世界中绕过禁飞限制（生存模式 OP 需显式授予，默认不自动放行）
+    default: false
+  yess.world.bypass.elytra:
+    description: 在禁止鞘翅滑翔的世界中绕过禁鞘翅限制（生存模式 OP 需显式授予，默认不自动放行）
+    default: false
+  yess.flight.bypass.world:
+    description: 绕过飞行能量系统的世界黑/白名单禁飞限制（生存模式 OP 需显式授予，默认不自动放行）
+    default: false

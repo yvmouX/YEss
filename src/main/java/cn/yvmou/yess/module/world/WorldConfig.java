@@ -70,6 +70,7 @@ public final class WorldConfig {
             boolean requirePermission,
             @Nullable GameMode forcedGameMode,
             @Nullable Boolean allowFly,
+            @Nullable Boolean allowElytra,
             @Nullable Boolean pvp,
             boolean disableHunger,
             boolean disableDamage,
@@ -80,7 +81,7 @@ public final class WorldConfig {
             @NotNull TeleportSettings teleport
     ) {
         public static final WorldDefaults EMPTY = new WorldDefaults(
-                true, false, null, null, null, false, false,
+                true, false, null, null, null, null, false, false,
                 List.of(), List.of(), List.of(), List.of(), TeleportSettings.EMPTY
         );
     }
@@ -101,6 +102,7 @@ public final class WorldConfig {
             boolean forcedGameModeSet,
             @Nullable GameMode forcedGameMode,
             @Nullable Boolean allowFly,
+            @Nullable Boolean allowElytra,
             @Nullable Boolean pvp,
             @Nullable Boolean disableHunger,
             @Nullable Boolean disableDamage,
@@ -132,6 +134,7 @@ public final class WorldConfig {
             boolean requirePermission,
             @Nullable GameMode forcedGameMode,
             @Nullable Boolean allowFly,
+            @Nullable Boolean allowElytra,
             @Nullable Boolean pvp,
             boolean disableHunger,
             boolean disableDamage,
@@ -217,6 +220,7 @@ public final class WorldConfig {
     private final Map<String, WorldProfile> remoteProfilesByKeyLower;
     private final Set<String> lastLocationBlacklistLower;
     private final boolean allowFlyBypassCreative;
+    private final boolean allowElytraBypassCreative;
     private final boolean syncVanillaWorldSpawn;
     private final boolean crossServerCatalogEnabled;
     private final int catalogSyncIntervalSeconds;
@@ -237,6 +241,7 @@ public final class WorldConfig {
             Map<String, WorldProfile> remoteProfilesByKeyLower,
             Set<String> lastLocationBlacklistLower,
             boolean allowFlyBypassCreative,
+            boolean allowElytraBypassCreative,
             boolean syncVanillaWorldSpawn,
             boolean crossServerCatalogEnabled,
             int catalogSyncIntervalSeconds,
@@ -256,6 +261,7 @@ public final class WorldConfig {
         this.remoteProfilesByKeyLower = remoteProfilesByKeyLower;
         this.lastLocationBlacklistLower = lastLocationBlacklistLower;
         this.allowFlyBypassCreative = allowFlyBypassCreative;
+        this.allowElytraBypassCreative = allowElytraBypassCreative;
         this.syncVanillaWorldSpawn = syncVanillaWorldSpawn;
         this.crossServerCatalogEnabled = crossServerCatalogEnabled;
         this.catalogSyncIntervalSeconds = catalogSyncIntervalSeconds;
@@ -278,6 +284,7 @@ public final class WorldConfig {
                 Map.of(),
                 Map.of(),
                 Set.of(),
+                true,
                 true,
                 false,
                 true,
@@ -338,6 +345,7 @@ public final class WorldConfig {
         }
 
         boolean allowFlyBypassCreative = cfg.getBoolean("rules.allow-fly-bypass-creative", true);
+        boolean allowElytraBypassCreative = cfg.getBoolean("rules.allow-elytra-bypass-creative", true);
         boolean syncVanillaWorldSpawn = cfg.getBoolean("sync-vanilla-world-spawn", false);
         boolean catalogEnabled = cfg.getBoolean("cross-server.catalog-sync-enabled", true);
         int syncInterval = Math.max(5, cfg.getInt("cross-server.catalog-sync-interval-seconds", 30));
@@ -379,6 +387,7 @@ public final class WorldConfig {
                 Collections.unmodifiableMap(remoteByKey),
                 Collections.unmodifiableSet(blacklist),
                 allowFlyBypassCreative,
+                allowElytraBypassCreative,
                 syncVanillaWorldSpawn,
                 catalogEnabled,
                 syncInterval,
@@ -461,6 +470,7 @@ public final class WorldConfig {
                     defaults.requirePermission(),
                     defaults.forcedGameMode(),
                     defaults.allowFly(),
+                    defaults.allowElytra(),
                     defaults.pvp(),
                     defaults.disableHunger(),
                     defaults.disableDamage(),
@@ -480,6 +490,7 @@ public final class WorldConfig {
                 : defaults.requirePermission();
         GameMode gm = profile.forcedGameModeSet() ? profile.forcedGameMode() : defaults.forcedGameMode();
         Boolean allowFly = profile.allowFly() != null ? profile.allowFly() : defaults.allowFly();
+        Boolean allowElytra = profile.allowElytra() != null ? profile.allowElytra() : defaults.allowElytra();
         Boolean pvp = profile.pvp() != null ? profile.pvp() : defaults.pvp();
         boolean disableHunger = profile.disableHunger() != null ? profile.disableHunger() : defaults.disableHunger();
         boolean disableDamage = profile.disableDamage() != null ? profile.disableDamage() : defaults.disableDamage();
@@ -507,6 +518,7 @@ public final class WorldConfig {
                 requirePerm,
                 gm,
                 allowFly,
+                allowElytra,
                 pvp,
                 disableHunger,
                 disableDamage,
@@ -535,6 +547,10 @@ public final class WorldConfig {
 
     public boolean allowFlyBypassCreative() {
         return allowFlyBypassCreative;
+    }
+
+    public boolean allowElytraBypassCreative() {
+        return allowElytraBypassCreative;
     }
 
     public boolean syncVanillaWorldSpawn() {
@@ -627,6 +643,7 @@ public final class WorldConfig {
         boolean requirePerm = sec.getBoolean("require-permission", false);
         GameMode forcedGm = parseGameMode(sec.getString("forced-gamemode"), "defaults", logger);
         Boolean allowFly = parseNullableBoolean(sec, "allow-fly", false);
+        Boolean allowElytra = parseNullableBoolean(sec, "allow-elytra", false);
         Boolean pvp = parseNullableBoolean(sec, "pvp", false);
         boolean disableHunger = sec.getBoolean("disable-hunger", false);
         boolean disableDamage = sec.getBoolean("disable-damage", false);
@@ -636,7 +653,7 @@ public final class WorldConfig {
         List<String> onLeave = immutableStringList(sec.getStringList("on-leave"));
         TeleportSettings tp = TeleportSettings.fromSection(sec.getConfigurationSection("teleport"), false);
         return new WorldDefaults(
-                remember, requirePerm, forcedGm, allowFly, pvp,
+                remember, requirePerm, forcedGm, allowFly, allowElytra, pvp,
                 disableHunger, disableDamage, blockedCmds,
                 onEnter, onFirstEnter, onLeave, tp
         );
@@ -684,6 +701,7 @@ public final class WorldConfig {
         boolean gmSet = sec.isSet("forced-gamemode");
         GameMode forcedGm = gmSet ? parseGameMode(sec.getString("forced-gamemode"), "worlds." + key, logger) : null;
         Boolean allowFly = parseNullableBoolean(sec, "allow-fly", true);
+        Boolean allowElytra = parseNullableBoolean(sec, "allow-elytra", true);
         Boolean pvp = parseNullableBoolean(sec, "pvp", true);
         Boolean disableHunger = parseNullableBoolean(sec, "disable-hunger", true);
         Boolean disableDamage = parseNullableBoolean(sec, "disable-damage", true);
@@ -714,6 +732,7 @@ public final class WorldConfig {
                 gmSet,
                 forcedGm,
                 allowFly,
+                allowElytra,
                 pvp,
                 disableHunger,
                 disableDamage,

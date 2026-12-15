@@ -1261,6 +1261,79 @@ class FlightModuleTest {
         assertEquals(FlightConfig.DisplayMode.NONE, mod.getCachedRecord(player.getUniqueId()).orElseThrow().barMode());
     }
 
+    @Test
+    void opInSurvivalBlockedInBlacklistedAndNoFlyWorldUnlessCreativeOrExplicitBypass() {
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.FLIGHT));
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.WORLD));
+        FlightModule flightMod = flightModule();
+        WorldModule worldMod = (WorldModule) plugin.moduleManager().getModule(ModuleIds.WORLD).orElseThrow();
+
+        World mainWorld = server.addSimpleWorld("world");
+        World mxWorld = server.addSimpleWorld("worlds_mx1");
+
+        flightMod.moduleConfig().set("features.fly-shortcut", true);
+        flightMod.moduleConfig().set("worlds.mode", "HANDLE_ALL");
+        flightMod.moduleConfig().set("worlds.blacklist", List.of("worlds_mx1"));
+        flightMod.saveModuleConfig();
+        assertTrue(plugin.reloadSingleModule(ModuleIds.FLIGHT));
+
+        worldMod.moduleConfig().set("worlds.worlds_mx1.allow-fly", false);
+        worldMod.moduleConfig().set("worlds.worlds_mx1.allow-elytra", false);
+        worldMod.saveModuleConfig();
+        assertTrue(plugin.reloadSingleModule(ModuleIds.WORLD));
+
+        // 1. 生存模式 OP（无显式绕过权限）在 worlds_mx1 执行 /fly 与 /flight 均被禁止
+        PlayerMock survivalOp = server.addPlayer("SurvivalOpFlight");
+        survivalOp.setOp(true);
+        survivalOp.setGameMode(GameMode.SURVIVAL);
+        survivalOp.teleport(new Location(mxWorld, 0.5, 64.0, 0.5));
+
+        assertTrue(survivalOp.performCommand("fly"));
+        assertFalse(survivalOp.getAllowFlight(), "Survival OP must NOT bypass blacklisted/allow-fly=false world");
+        assertTrue(survivalOp.performCommand("flight"));
+        assertFalse(survivalOp.getAllowFlight());
+
+        // 2. 在主世界开飞后切入 worlds_mx1 -> 生存 OP 同样被强制关飞
+        survivalOp.teleport(new Location(mainWorld, 0.5, 64.0, 0.5));
+        assertTrue(survivalOp.performCommand("fly"));
+        assertTrue(survivalOp.getAllowFlight());
+        survivalOp.setFlying(true);
+
+        survivalOp.teleport(new Location(mxWorld, 0.5, 64.0, 0.5));
+        Bukkit.getPluginManager().callEvent(new PlayerChangedWorldEvent(survivalOp, mainWorld));
+        scheduler.tick(2);
+        assertFalse(survivalOp.getAllowFlight(), "Survival OP entering worlds_mx1 must have flight disabled");
+        assertFalse(flightMod.getCachedRecord(survivalOp.getUniqueId()).orElseThrow().flyEnabled());
+
+        // 3. 创造模式下不受 FlightModule 禁飞干扰
+        survivalOp.setGameMode(GameMode.CREATIVE);
+        survivalOp.setAllowFlight(true);
+        survivalOp.setFlying(true);
+        flightMod.tickPlayerOnEntityThread(survivalOp, 5.0);
+        assertTrue(survivalOp.getAllowFlight(), "Creative mode flight must remain untouched in worlds_mx1");
+
+        // 4. 仅授予 yess.flight.bypass.world 但无 yess.world.bypass.fly -> 仍受 WorldModule allow-fly=false 拦截
+        survivalOp.setGameMode(GameMode.SURVIVAL);
+        survivalOp.setAllowFlight(false);
+        survivalOp.addAttachment(plugin, FlightModule.PERM_BYPASS_WORLD, true);
+        assertTrue(survivalOp.performCommand("fly"));
+        assertFalse(survivalOp.getAllowFlight(), "WorldModule allow-fly=false must still block without yess.world.bypass.fly");
+
+        // 5. 同时显式授予 yess.world.bypass.fly -> 生存 OP 可在 worlds_mx1 正常开启飞行
+        survivalOp.addAttachment(plugin, WorldModule.PERM_BYPASS_FLY, true);
+        assertTrue(survivalOp.performCommand("fly"));
+        assertTrue(survivalOp.getAllowFlight(), "Explicit yess.flight.bypass.world + yess.world.bypass.fly must allow flight");
+
+        // 6. 关闭 world 模块，验证仅 flight.yml blacklist 下无显式 yess.flight.bypass.world 的生存 OP 同样被拦截
+        assertTrue(plugin.disableModuleAndSave(ModuleIds.WORLD));
+        PlayerMock opBlacklistOnly = server.addPlayer("OpBlacklistOnly");
+        opBlacklistOnly.setOp(true);
+        opBlacklistOnly.setGameMode(GameMode.SURVIVAL);
+        opBlacklistOnly.teleport(new Location(mxWorld, 0.5, 64.0, 0.5));
+        assertTrue(opBlacklistOnly.performCommand("fly"));
+        assertFalse(opBlacklistOnly.getAllowFlight(), "FlightModule blacklist alone must block Survival OP without explicit bypass");
+    }
+
     private FlightModule flightModule() {
         return (FlightModule) plugin.moduleManager().getModule(ModuleIds.FLIGHT).orElseThrow();
     }

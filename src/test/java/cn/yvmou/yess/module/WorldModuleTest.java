@@ -19,6 +19,7 @@ import cn.yvmou.yess.module.world.WorldModule;
 import cn.yvmou.yess.module.world.WorldRepository;
 import cn.yvmou.yess.sync.CrossServerMessage;
 import cn.yvmou.yess.sync.CrossServerService;
+import com.destroystokyo.paper.event.player.PlayerElytraBoostEvent;
 import com.google.gson.JsonArray;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
@@ -34,6 +35,7 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.AreaEffectCloud;
 import org.bukkit.entity.Arrow;
+import org.bukkit.entity.Firework;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Zombie;
 import org.bukkit.event.entity.AreaEffectCloudApplyEvent;
@@ -41,6 +43,7 @@ import org.bukkit.event.entity.EntityCombustByEntityEvent;
 import org.bukkit.event.entity.EntityCombustEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityToggleGlideEvent;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryAction;
@@ -48,11 +51,16 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.player.PlayerToggleFlightEvent;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryView;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.permissions.Permission;
+import org.bukkit.permissions.PermissionDefault;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.jetbrains.annotations.NotNull;
@@ -1653,6 +1661,221 @@ class WorldModuleTest {
         assertFalse(worldMod.repository().hasVisited(crossNewbie.getUniqueId(), "survival-1", "world"));
         assertTrue(worldMod.repository().findLastLocation(crossNewbie.getUniqueId(), "survival-1", "world").isEmpty(),
                 "Cross-server spawn transfer and subsequent quit must not pollute local default world last_locations");
+    }
+
+    // =========================================================================
+    // 16. 鞘翅禁用规则（allow-elytra）、烟花推进拦截、空中防摔缓降与生存 OP 不自动绕过
+    // =========================================================================
+
+    @Test
+    void elytraRestrictionOpSafeBypassBoostCancelMidAirSafetyAndConfigParsing() throws Exception {
+        // 1. plugin.yml 必须将三个绕过权限声明为 default: false（绝不向普通 OP 自动放行）
+        Permission flyBypassPerm = Bukkit.getPluginManager().getPermission(WorldModule.PERM_BYPASS_FLY);
+        Permission elytraBypassPerm = Bukkit.getPluginManager().getPermission(WorldModule.PERM_BYPASS_ELYTRA);
+        Permission flightWorldBypassPerm = Bukkit.getPluginManager().getPermission("yess.flight.bypass.world");
+        assertNotNull(flyBypassPerm, "plugin.yml must register yess.world.bypass.fly");
+        assertNotNull(elytraBypassPerm, "plugin.yml must register yess.world.bypass.elytra");
+        assertNotNull(flightWorldBypassPerm, "plugin.yml must register yess.flight.bypass.world");
+        assertEquals(PermissionDefault.FALSE, flyBypassPerm.getDefault());
+        assertEquals(PermissionDefault.FALSE, elytraBypassPerm.getDefault());
+        assertEquals(PermissionDefault.FALSE, flightWorldBypassPerm.getDefault());
+
+        World mxWorld = server.addSimpleWorld("worlds_mx1");
+        prepareSafeSpot(mxWorld, 0, 64, 0);
+        mxWorld.setSpawnLocation(0, 64, 0);
+
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.WORLD));
+        WorldModule worldMod = (WorldModule) plugin.moduleManager().getModule(ModuleIds.WORLD).orElseThrow();
+
+        // 2. 验证 WorldConfig 默认解析（defaults.allow-elytra=NONE, rules.allow-elytra-bypass-creative=true）
+        assertNull(worldMod.config().defaults().allowElytra());
+        assertTrue(worldMod.config().allowElytraBypassCreative());
+        assertNotNull(worldMod.moduleConfig().getString("messages.elytra-disabled"));
+
+        // 配置 defaults.allow-elytra=false、worlds_mx1 禁飞+禁鞘翅、world 显式覆写 allow-elytra=true
+        worldMod.moduleConfig().set("rules.notify-cooldown-seconds", 0);
+        worldMod.moduleConfig().set("rules.allow-fly-bypass-creative", true);
+        worldMod.moduleConfig().set("rules.allow-elytra-bypass-creative", true);
+        worldMod.moduleConfig().set("defaults.allow-elytra", false);
+        worldMod.moduleConfig().set("worlds.world.allow-elytra", true);
+        worldMod.moduleConfig().set("worlds.worlds_mx1.alias", "mx1");
+        worldMod.moduleConfig().set("worlds.worlds_mx1.display-name", "<gold>冒险世界");
+        worldMod.moduleConfig().set("worlds.worlds_mx1.allow-fly", false);
+        worldMod.moduleConfig().set("worlds.worlds_mx1.allow-elytra", false);
+        worldMod.saveModuleConfig();
+        assertTrue(plugin.reloadSingleModule(ModuleIds.WORLD));
+
+        assertEquals(Boolean.FALSE, worldMod.config().defaults().allowElytra());
+        assertEquals(Boolean.TRUE, worldMod.config().rulesForWorld("world").allowElytra());
+        assertEquals(Boolean.FALSE, worldMod.config().rulesForWorld("worlds_mx1").allowFly());
+        assertEquals(Boolean.FALSE, worldMod.config().rulesForWorld("worlds_mx1").allowElytra());
+        assertEquals(Boolean.FALSE, worldMod.config().rulesForWorld("world_resource").allowElytra(),
+                "Unconfigured world must inherit defaults.allow-elytra=false");
+
+        // 恢复 defaults.allow-elytra=NONE 便于仅验证 worlds_mx1 限制
+        worldMod.moduleConfig().set("defaults.allow-elytra", "NONE");
+        worldMod.saveModuleConfig();
+        assertTrue(plugin.reloadSingleModule(ModuleIds.WORLD));
+        assertNull(worldMod.config().rulesForWorld("world_resource").allowElytra());
+        assertEquals(Boolean.FALSE, worldMod.config().rulesForWorld("worlds_mx1").allowElytra());
+
+        // 3. 普通生存玩家在 worlds_mx1 禁飞禁鞘翅，在 world 允许
+        PlayerMock player = server.addPlayer("MxPlayer");
+        player.setOp(false);
+        player.setGameMode(GameMode.SURVIVAL);
+        player.teleport(new Location(mainWorld, 0.5, 64.0, 0.5));
+        assertTrue(worldMod.isElytraAllowedForPlayer(player, "world"));
+        assertFalse(worldMod.isElytraAllowedForPlayer(player, "worlds_mx1"));
+        assertFalse(worldMod.isFlightAllowedForPlayer(player, "worlds_mx1"));
+
+        // 4. 生存/冒险模式 OP（未显式授予绕过权限，尽管拥有 yess.admin）同样被禁飞、禁鞘翅、禁烟花推进！
+        PlayerMock survivalOp = server.addPlayer("SurvivalOp");
+        survivalOp.setOp(true);
+        survivalOp.setGameMode(GameMode.SURVIVAL);
+        survivalOp.teleport(new Location(mxWorld, 0.5, 64.0, 0.5));
+        drainMessages(survivalOp);
+
+        assertFalse(worldMod.isFlightAllowedForPlayer(survivalOp, "worlds_mx1"),
+                "Survival OP without explicit yess.world.bypass.fly must be blocked");
+        assertFalse(worldMod.isElytraAllowedForPlayer(survivalOp, "worlds_mx1"),
+                "Survival OP without explicit yess.world.bypass.elytra must be blocked");
+
+        survivalOp.setGameMode(GameMode.ADVENTURE);
+        assertFalse(worldMod.isFlightAllowedForPlayer(survivalOp, "worlds_mx1"));
+        assertFalse(worldMod.isElytraAllowedForPlayer(survivalOp, "worlds_mx1"));
+        survivalOp.setGameMode(GameMode.SURVIVAL);
+
+        // 生存 OP 尝试双击空格起飞 -> 取消并关闭飞行
+        survivalOp.setAllowFlight(true);
+        PlayerToggleFlightEvent opFlyEvent = new PlayerToggleFlightEvent(survivalOp, true);
+        Bukkit.getPluginManager().callEvent(opFlyEvent);
+        assertTrue(opFlyEvent.isCancelled(), "Survival OP flight toggle must be cancelled");
+        assertFalse(survivalOp.getAllowFlight());
+        assertFalse(survivalOp.isFlying());
+
+        // 生存 OP 尝试张开鞘翅 -> 取消、关闭滑翔、并发送渲染后的禁鞘翅提示（无 <gold> 标签泄露）
+        drainMessages(survivalOp);
+        EntityToggleGlideEvent opGlideEvent = new EntityToggleGlideEvent(survivalOp, true);
+        Bukkit.getPluginManager().callEvent(opGlideEvent);
+        assertTrue(opGlideEvent.isCancelled(), "Survival OP elytra glide must be cancelled");
+        assertFalse(survivalOp.isGliding());
+        List<String> glideMsgs = drainAllPlain(survivalOp);
+        assertTrue(glideMsgs.stream().anyMatch(m -> m.contains("冒险世界") && m.contains("禁止使用鞘翅飞行")),
+                "Expected elytra-disabled notice, got: " + glideMsgs);
+        assertTrue(glideMsgs.stream().noneMatch(m -> m.contains("<gold>")),
+                "MiniMessage tag must not leak: " + glideMsgs);
+
+        // 生存 OP 尝试烟花推进 -> 取消、不消耗烟花（shouldConsume=false）、并关闭滑翔
+        survivalOp.setGliding(true);
+        Firework mockFirework = Mockito.mock(Firework.class);
+        PlayerElytraBoostEvent opBoostEvent = new PlayerElytraBoostEvent(
+                survivalOp, new ItemStack(Material.FIREWORK_ROCKET, 16), mockFirework, EquipmentSlot.HAND
+        );
+        Bukkit.getPluginManager().callEvent(opBoostEvent);
+        assertTrue(opBoostEvent.isCancelled(), "Survival OP firework elytra boost must be cancelled");
+        assertFalse(opBoostEvent.shouldConsume(), "Cancelled elytra boost must NOT consume firework rocket");
+        assertFalse(survivalOp.isGliding(), "Cancelled elytra boost must stop gliding");
+
+        // 5. 创造与旁观模式自动放行（allow-fly-bypass-creative=true, allow-elytra-bypass-creative=true）
+        survivalOp.setGameMode(GameMode.CREATIVE);
+        assertTrue(worldMod.isFlightAllowedForPlayer(survivalOp, "worlds_mx1"));
+        assertTrue(worldMod.isElytraAllowedForPlayer(survivalOp, "worlds_mx1"));
+        EntityToggleGlideEvent creativeGlide = new EntityToggleGlideEvent(survivalOp, true);
+        Bukkit.getPluginManager().callEvent(creativeGlide);
+        assertFalse(creativeGlide.isCancelled(), "Creative mode should bypass elytra restriction");
+
+        PlayerElytraBoostEvent creativeBoost = new PlayerElytraBoostEvent(
+                survivalOp, new ItemStack(Material.FIREWORK_ROCKET, 16), mockFirework, EquipmentSlot.HAND
+        );
+        Bukkit.getPluginManager().callEvent(creativeBoost);
+        assertFalse(creativeBoost.isCancelled(), "Creative mode should bypass elytra boost restriction");
+
+        survivalOp.setGameMode(GameMode.SPECTATOR);
+        assertTrue(worldMod.isFlightAllowedForPlayer(survivalOp, "worlds_mx1"));
+        assertTrue(worldMod.isElytraAllowedForPlayer(survivalOp, "worlds_mx1"));
+
+        // 切回生存模式时（创造空中滑翔 -> /gm s）1 tick 后自动收翼并给缓降
+        survivalOp.setGameMode(GameMode.CREATIVE);
+        survivalOp.teleport(new Location(mxWorld, 0.5, 95.0, 0.5));
+        survivalOp.setOnGround(false);
+        survivalOp.setGliding(true);
+        survivalOp.setGameMode(GameMode.SURVIVAL);
+        Bukkit.getPluginManager().callEvent(new PlayerGameModeChangeEvent(
+                survivalOp, GameMode.SURVIVAL, PlayerGameModeChangeEvent.Cause.COMMAND, null
+        ));
+        scheduler.tick(1);
+        assertFalse(survivalOp.isGliding(), "Switching from Creative to Survival mid-glide must stop gliding");
+        assertTrue(survivalOp.hasPotionEffect(PotionEffectType.SLOW_FALLING),
+                "Stopping mid-air glide on gamemode switch must grant brief SLOW_FALLING");
+
+        // 6. 显式授予绕过权限后，生存 OP 也可放行对应能力（独立控制 fly 与 elytra）
+        survivalOp.addAttachment(plugin, WorldModule.PERM_BYPASS_ELYTRA, true);
+        assertTrue(worldMod.isElytraAllowedForPlayer(survivalOp, "worlds_mx1"),
+                "Explicit yess.world.bypass.elytra must allow elytra in survival");
+        assertFalse(worldMod.isFlightAllowedForPlayer(survivalOp, "worlds_mx1"),
+                "yess.world.bypass.elytra must not implicitly grant flight bypass");
+
+        survivalOp.addAttachment(plugin, WorldModule.PERM_BYPASS_FLY, true);
+        assertTrue(worldMod.isFlightAllowedForPlayer(survivalOp, "worlds_mx1"),
+                "Explicit yess.world.bypass.fly must allow flight in survival");
+
+        // 7. 空中滑翔跨世界切入 worlds_mx1 -> 立即收翼 + 3 秒缓降 + 提示
+        player.teleport(new Location(mainWorld, 0.5, 95.0, 0.5));
+        player.setGliding(true);
+        player.setOnGround(false);
+        player.removePotionEffect(PotionEffectType.SLOW_FALLING);
+        drainMessages(player);
+
+        player.teleport(new Location(mxWorld, 0.5, 95.0, 0.5));
+        player.setOnGround(false);
+        Bukkit.getPluginManager().callEvent(new PlayerChangedWorldEvent(player, mainWorld));
+        assertFalse(player.isGliding(), "Entering allow-elytra=false world mid-glide must stop gliding immediately");
+        assertTrue(player.hasPotionEffect(PotionEffectType.SLOW_FALLING),
+                "Stopping mid-air glide on world enter must grant brief SLOW_FALLING");
+        assertTrue(player.getPotionEffect(PotionEffectType.SLOW_FALLING).getDuration() >= 60);
+        List<String> enterMsgs = drainAllPlain(player);
+        assertTrue(enterMsgs.stream().anyMatch(m -> m.contains("禁止使用鞘翅飞行")),
+                "Entering mid-glide must notify elytra-disabled, got: " + enterMsgs);
+
+        // 8. 空中滑翔在 worlds_mx1 登录重连 -> 立即收翼 + 缓降
+        PlayerMock rejoiningGlider = new PlayerMock(server, "RejoinGlider", UUID.randomUUID());
+        rejoiningGlider.setOp(false);
+        rejoiningGlider.setGameMode(GameMode.SURVIVAL);
+        rejoiningGlider.setLocation(new Location(mxWorld, 0.5, 95.0, 0.5));
+        rejoiningGlider.setOnGround(false);
+        rejoiningGlider.setGliding(true);
+        server.addPlayer(rejoiningGlider);
+        scheduler.tick(3);
+        assertFalse(rejoiningGlider.isGliding(), "Joining directly into allow-elytra=false world mid-glide must stop gliding");
+        assertTrue(rejoiningGlider.hasPotionEffect(PotionEffectType.SLOW_FALLING));
+
+        // 9. 热重载新启用 allow-elytra: false 时立刻停止在线玩家滑翔并给缓降
+        PlayerMock reloadGlider = server.addPlayer("ReloadGlider");
+        reloadGlider.setOp(false);
+        reloadGlider.setGameMode(GameMode.SURVIVAL);
+        reloadGlider.teleport(new Location(resourceWorld, 0.5, 95.0, 0.5));
+        reloadGlider.setOnGround(false);
+        reloadGlider.setGliding(true);
+        worldMod.moduleConfig().set("worlds.world_resource.allow-elytra", false);
+        worldMod.moduleConfig().set("rules.allow-elytra-bypass-creative", false);
+        worldMod.saveModuleConfig();
+        assertTrue(plugin.reloadSingleModule(ModuleIds.WORLD));
+        assertFalse(reloadGlider.isGliding(), "Reloading allow-elytra=false must stop online gliding player");
+        assertTrue(reloadGlider.hasPotionEffect(PotionEffectType.SLOW_FALLING));
+        assertFalse(worldMod.config().allowElytraBypassCreative());
+
+        // 当 allow-elytra-bypass-creative=false 时，无显式权限的创造玩家亦受限
+        PlayerMock creativeNoPerm = server.addPlayer("CreativeBlocked");
+        creativeNoPerm.setOp(false);
+        creativeNoPerm.setGameMode(GameMode.CREATIVE);
+        assertFalse(worldMod.isElytraAllowedForPlayer(creativeNoPerm, "worlds_mx1"));
+
+        // 10. /world info 正确展示飞行与鞘翅状态
+        drainMessages(survivalOp);
+        assertTrue(survivalOp.performCommand("world info mx1"));
+        List<String> infoLines = drainAllPlain(survivalOp);
+        assertTrue(infoLines.stream().anyMatch(l -> l.contains("鞘翅") && l.contains("禁止")),
+                "/world info must display allow-elytra status, got: " + infoLines);
     }
 
     // ==================== 辅助工具 ====================

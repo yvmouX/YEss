@@ -1,9 +1,32 @@
+import java.io.File
+import java.nio.charset.StandardCharsets
+
 plugins {
     java
 }
 
 group = "cn.yvmou"
 version = "2.0.0"
+
+val ylibVersion = "2.0.0"
+val ylibRepoDir = file("../../wiki/YLib")
+
+fun gitOutput(dir: File, fallback: String, vararg args: String): String {
+    return try {
+        val proc = ProcessBuilder(listOf("git") + args.toList())
+            .directory(dir)
+            .redirectErrorStream(true)
+            .start()
+        val out = proc.inputStream.bufferedReader(StandardCharsets.UTF_8).readText().trim()
+        if (proc.waitFor() == 0 && out.isNotEmpty()) out else fallback
+    } catch (_: Exception) {
+        fallback
+    }
+}
+
+val ylibCommit = gitOutput(ylibRepoDir, "d53af9359316f8ca74b9b0a789e0e1c1d50f453f", "rev-parse", "HEAD")
+val ylibCommitShort = gitOutput(ylibRepoDir, "d53af93", "rev-parse", "--short=7", "HEAD")
+val ylibBranch = gitOutput(ylibRepoDir, "main", "rev-parse", "--abbrev-ref", "HEAD")
 
 java {
     toolchain {
@@ -67,4 +90,14 @@ tasks.test {
 
 tasks.jar {
     archiveFileName.set("YEss-${project.version}.jar")
+    manifest {
+        attributes(
+            "Implementation-Title" to "YEss",
+            "Implementation-Version" to project.version.toString(),
+            "YLib-Version" to ylibVersion,
+            "YLib-Commit" to ylibCommitShort,
+            "YLib-Commit-Full" to ylibCommit,
+            "YLib-Branch" to ylibBranch
+        )
+    }
 }
