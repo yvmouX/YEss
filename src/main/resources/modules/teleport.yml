@@ -18,9 +18,9 @@ tppos:
 
 # /back 返回系统参数
 back:
-  # 玩家死亡时是否自动记录死亡点供 /back 返回
+  # 玩家死亡时是否自动记录死亡点供 /back 与 /back death 返回（独立死亡点槽位不被后续普通传送覆盖）
   record-on-death: true
-  # 玩家死亡后向拥有死亡返回权限的玩家发送可点击 /back 提示
+  # 玩家死亡后向拥有死亡返回权限的玩家发送可点击 /back death 提示
   death-notify:
     # 是否启用死亡返回提示（留空下方 messages.back.death-prompt 亦可静默跳过）
     enabled: true
@@ -93,6 +93,7 @@ messages:
     no-safe-spot: "<red>未能在当前垂直方向找到安全落点。"
   back:
     no-location: "<yellow>没有可返回的上一次位置记录。"
+    no-death-location: "<yellow>没有可返回的死亡位置记录。"
     no-death-permission: "<red>你没有权限返回死亡点（需要权限 <yellow>yess.teleport.back.death</yellow>）。"
     cooldown: "<red>返回传送冷却中，请等待 <yellow>{0}</yellow> 秒后再试。"
     # 死亡后可点击返回提示（占位符：{0}=世界名, {1}=X, {2}=Y, {3}=Z, {4}=返回命令；留空 "" 静默跳过）

@@ -1091,7 +1091,7 @@ class TeleportModulesTest {
         assertTrue(drainAllPlain(noDeathPerm).isEmpty(),
                 "Player lacking yess.teleport.back.death must not receive death back prompt when required");
 
-        // 2. 拥有 yess.teleport.back + yess.teleport.back.death 且 timing=ON_RESPAWN -> 死亡瞬间不发，重生后发送可点击 /back
+        // 2. 拥有 yess.teleport.back + yess.teleport.back.death 且 timing=ON_RESPAWN -> 死亡瞬间不发，重生后发送可点击 /back death
         PlayerMock vip = server.addPlayer("DeathBackVip");
         vip.setOp(false);
         vip.addAttachment(plugin, TeleportModule.PERM_BACK_DEATH, true);
@@ -1107,8 +1107,8 @@ class TeleportModulesTest {
         String plainPrompt = PlainTextComponentSerializer.plainText().serialize(respawnPrompt);
         assertTrue(plainPrompt.contains("world") && plainPrompt.contains("12, 65, -35"),
                 "Prompt should contain death world and floored coordinates, got: " + plainPrompt);
-        assertTrue(containsClickCommand(respawnPrompt, "/back"),
-                "Prompt must contain RUN_COMMAND /back click event, got: " + respawnPrompt);
+        assertTrue(containsClickCommand(respawnPrompt, "/back death"),
+                "Prompt must contain RUN_COMMAND /back death click event, got: " + respawnPrompt);
 
         // 3. 非死亡触发的重生（如末地传送门返回）绝不误发死亡提示
         Bukkit.getPluginManager().callEvent(new PlayerPostRespawnEvent(vip, spawnSpot, false));
@@ -1124,7 +1124,7 @@ class TeleportModulesTest {
         scheduler.tick(2L);
         Component normalPrompt = noDeathPerm.nextComponentMessage();
         assertNotNull(normalPrompt, "Player with yess.teleport.back should receive prompt when require-death-permission=false");
-        assertTrue(containsClickCommand(normalPrompt, "/back"));
+        assertTrue(containsClickCommand(normalPrompt, "/back death"));
 
         PlayerMock deniedBack = server.addPlayer("DeniedBackUser");
         deniedBack.setOp(false);
@@ -1143,7 +1143,7 @@ class TeleportModulesTest {
         Bukkit.getPluginManager().callEvent(new PlayerDeathEvent(vip, null, List.of(), 0, (Component) null));
         Component immediatePrompt = vip.nextComponentMessage();
         assertNotNull(immediatePrompt, "ON_DEATH mode must send prompt immediately on death");
-        assertTrue(containsClickCommand(immediatePrompt, "/back"));
+        assertTrue(containsClickCommand(immediatePrompt, "/back death"));
         Bukkit.getPluginManager().callEvent(new PlayerPostRespawnEvent(vip, spawnSpot, false));
         scheduler.tick(2L);
         assertNull(vip.nextComponentMessage(), "ON_DEATH mode must not emit duplicate prompt on respawn");
@@ -1157,6 +1157,100 @@ class TeleportModulesTest {
         tpMod.moduleConfig().set("messages.back.death-prompt", "");
         Bukkit.getPluginManager().callEvent(new PlayerDeathEvent(vip, null, List.of(), 0, (Component) null));
         assertNull(vip.nextComponentMessage(), "Blank death-prompt template must be silently suppressed");
+    }
+
+    @Test
+    void backDeathSubcommandPreservesDeathSpotAcrossSubsequentTeleportsAndSyncsCrossServer() throws Exception {
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.TELEPORT));
+        TeleportModule tpMod = (TeleportModule) plugin.moduleManager().getModule(ModuleIds.TELEPORT).orElseThrow();
+        tpMod.moduleConfig().set("back.record-on-death", true);
+        tpMod.moduleConfig().set("back.record-on-back", false);
+        tpMod.moduleConfig().set("back.require-death-permission", true);
+        tpMod.moduleConfig().set("back.warmup-seconds", 0);
+        tpMod.moduleConfig().set("back.cooldown-seconds", 0);
+        tpMod.moduleConfig().set("back.safe-location", false);
+
+        World townWorld = server.addSimpleWorld("worlds_town");
+        Location deathSpot = new Location(world, 88.5, 70.0, -44.5);
+        Location townSpot = new Location(townWorld, 10.5, 64.0, 10.5);
+        Location survivalSpawn = new Location(world, 0.5, 64.0, 0.5);
+
+        // 1. 尚无死亡记录执行 /back death -> 提示无死亡位置
+        PlayerMock player = server.addPlayer("IndependentDeathBack");
+        player.setOp(false);
+        player.addAttachment(plugin, TeleportModule.PERM_BACK_DEATH, true);
+        player.teleport(townSpot);
+        drainAllPlain(player);
+        assertTrue(player.performCommand("back death"));
+        List<String> emptyMsgs = drainAllPlain(player);
+        assertTrue(emptyMsgs.stream().anyMatch(m -> m.contains("没有可返回的死亡位置记录")),
+                "Expected no-death-location notice, got: " + emptyMsgs);
+
+        // 2. 在生存世界死亡 -> 复活主城 -> 再从主城传送回生存世界（覆盖普通 /back 为主城）
+        player.teleport(deathSpot);
+        fakeBus.published.clear();
+        Bukkit.getPluginManager().callEvent(new PlayerDeathEvent(player, null, List.of(), 0, (Component) null));
+        assertTrue(tpMod.backRepository().findDeathByPlayer(player.getUniqueId()).isPresent(),
+                "Death location must persist in death_locations table");
+        assertTrue(fakeBus.published.stream().anyMatch(m -> m.payload().contains(TeleportModule.ACTION_DEATH_BACK_SYNC)),
+                "Death location save must broadcast death_back_sync cross-server");
+
+        player.teleport(townSpot);
+        plugin.teleportService().teleport(
+                player,
+                ServerLocation.fromBukkit("survival-1", survivalSpawn),
+                TeleportOptions.builder()
+                        .warmupSeconds(0)
+                        .bypassWarmup(true)
+                        .safeLocation(false)
+                        .reason("world:survival-1:world")
+                        .build()
+        ).join();
+        assertEquals("world", player.getWorld().getName());
+        assertEquals(0.5, player.getLocation().getX(), 0.2);
+
+        // 3. 普通 /back 回到主城（上次传送出发点），而 /back death（及别名 /back d）仍精准回到死亡点
+        assertTrue(player.performCommand("back"));
+        assertEquals("worlds_town", player.getWorld().getName());
+        assertEquals(10.5, player.getLocation().getX(), 0.2, "Plain /back should return to last teleport origin (town)");
+
+        assertTrue(player.performCommand("back death"));
+        assertEquals("world", player.getWorld().getName());
+        assertEquals(88.5, player.getLocation().getX(), 0.2, "/back death must return to preserved death location");
+        assertEquals(-44.5, player.getLocation().getZ(), 0.2);
+
+        player.teleport(townSpot);
+        assertTrue(player.performCommand("back d"));
+        assertEquals("world", player.getWorld().getName());
+        assertEquals(88.5, player.getLocation().getX(), 0.2, "/back d alias must also return to death location");
+
+        // 4. require-death-permission=true 时无 yess.teleport.back.death 权限被拦截
+        PlayerMock noPerm = server.addPlayer("NoDeathPermBack");
+        noPerm.setOp(false);
+        noPerm.teleport(deathSpot);
+        Bukkit.getPluginManager().callEvent(new PlayerDeathEvent(noPerm, null, List.of(), 0, (Component) null));
+        noPerm.teleport(townSpot);
+        drainAllPlain(noPerm);
+        assertTrue(noPerm.performCommand("back death"));
+        assertEquals("worlds_town", noPerm.getWorld().getName(), "Player without back.death perm must not teleport");
+        List<String> deniedMsgs = drainAllPlain(noPerm);
+        assertTrue(deniedMsgs.stream().anyMatch(m -> m.contains("没有权限返回死亡点")),
+                "Expected no-death-permission notice, got: " + deniedMsgs);
+
+        // 5. 跨服同步 death_back_sync 可直接更新远端玩家独立死亡缓存
+        PlayerMock remoteArrived = server.addPlayer("RemoteDeathSynced");
+        remoteArrived.setOp(false);
+        remoteArrived.addAttachment(plugin, TeleportModule.PERM_BACK_DEATH, true);
+        remoteArrived.teleport(townSpot);
+        fakeBus.deliverFromRemote(CrossServerService.busChannelForModule(ModuleIds.TELEPORT), "survival-2",
+                CrossServerMessage.builder("survival-2", ModuleIds.TELEPORT, TeleportModule.ACTION_DEATH_BACK_SYNC)
+                        .put("playerUuid", remoteArrived.getUniqueId())
+                        .put("location", ServerLocation.fromBukkit("survival-1", deathSpot))
+                        .put("updatedAt", System.currentTimeMillis() + 5000L)
+                        .build().toJson());
+        assertTrue(remoteArrived.performCommand("back death"));
+        assertEquals("world", remoteArrived.getWorld().getName());
+        assertEquals(88.5, remoteArrived.getLocation().getX(), 0.2);
     }
 
     // =========================================================================

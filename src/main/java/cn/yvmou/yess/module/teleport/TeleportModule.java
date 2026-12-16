@@ -60,9 +60,11 @@ public final class TeleportModule extends EssModule implements Listener {
     public static final String ACTION_REMOTE_TP_LOC = "remote_tp_loc";
     public static final String ACTION_REMOTE_TP_PLAYER = "remote_tp_player";
     public static final String ACTION_BACK_SYNC = "back_sync";
+    public static final String ACTION_DEATH_BACK_SYNC = "death_back_sync";
 
     private BackLocationRepository backRepository;
     private final Map<UUID, BackLocationRecord> backCache = new ConcurrentHashMap<>();
+    private final Map<UUID, BackLocationRecord> deathBackCache = new ConcurrentHashMap<>();
     private final Map<UUID, ServerLocation> pendingDeathPrompts = new ConcurrentHashMap<>();
     private final Map<UUID, Long> backCooldowns = new ConcurrentHashMap<>();
     private final Map<UUID, Long> rtpCooldowns = new ConcurrentHashMap<>();
@@ -84,6 +86,7 @@ public final class TeleportModule extends EssModule implements Listener {
     protected void onModuleEnable(@NotNull ModuleContext context) {
         this.backRepository = new BackLocationRepository(storage());
         this.backCache.clear();
+        this.deathBackCache.clear();
         this.pendingDeathPrompts.clear();
         this.backCooldowns.clear();
         this.rtpCooldowns.clear();
@@ -97,6 +100,7 @@ public final class TeleportModule extends EssModule implements Listener {
         subscribeCrossServer(ACTION_REMOTE_TP_LOC, this::handleRemoteTpLocation);
         subscribeCrossServer(ACTION_REMOTE_TP_PLAYER, this::handleRemoteTpPlayer);
         subscribeCrossServer(ACTION_BACK_SYNC, this::handleRemoteBackSync);
+        subscribeCrossServer(ACTION_DEATH_BACK_SYNC, this::handleRemoteDeathBackSync);
     }
 
     @Override
@@ -109,6 +113,7 @@ public final class TeleportModule extends EssModule implements Listener {
         closeBackHook();
         closeDeathRespawnSub();
         backCache.clear();
+        deathBackCache.clear();
         pendingDeathPrompts.clear();
         backCooldowns.clear();
         rtpCooldowns.clear();
@@ -274,7 +279,12 @@ public final class TeleportModule extends EssModule implements Listener {
                 .description("返回上一次传送前的位置或死亡地点（支持跨服）")
                 .permission(PERM_BACK)
                 .permissionDefault("true")
-                .executes(this::handleBack);
+                .executes(this::handleBack)
+                .then(CommandNode.literal("death")
+                        .aliases("d")
+                        .description("返回最近一次死亡地点（不被普通传送覆盖）")
+                        .permission(PERM_BACK)
+                        .executes(this::handleBackDeath));
     }
 
     private CommandNode buildRtpCommand() {
@@ -549,7 +559,7 @@ public final class TeleportModule extends EssModule implements Listener {
             return;
         }
         if (reason != null) {
-            if (reason.startsWith("spawn:first-join") || reason.startsWith("spawn:respawn")) {
+            if (CrossServerTeleportService.isSpawnJoinReason(reason) || reason.startsWith("spawn:respawn")) {
                 return;
             }
             if ("back".equalsIgnoreCase(reason) && !moduleConfig().getBoolean("back.record-on-back", true)) {
@@ -571,6 +581,7 @@ public final class TeleportModule extends EssModule implements Listener {
         }
         ServerLocation serverLoc = ServerLocation.fromBukkit(serverId(), deathLoc);
         saveBackLocationAsync(player.getUniqueId(), serverLoc, BackLocationRecord.REASON_DEATH);
+        saveDeathLocationAsync(player.getUniqueId(), serverLoc);
 
         if (!isDeathNotifyEnabled() || !canBackToDeath(player)) {
             pendingDeathPrompts.remove(player.getUniqueId());
@@ -638,7 +649,7 @@ public final class TeleportModule extends EssModule implements Listener {
                 (int) Math.floor(deathLoc.x()),
                 (int) Math.floor(deathLoc.y()),
                 (int) Math.floor(deathLoc.z()),
-                "/back");
+                "/back death");
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -663,6 +674,22 @@ public final class TeleportModule extends EssModule implements Listener {
                     .put("playerUuid", playerUuid)
                     .put("location", location)
                     .put("reason", reason)
+                    .put("updatedAt", now));
+        });
+    }
+
+    private void saveDeathLocationAsync(@NotNull UUID playerUuid, @NotNull ServerLocation location) {
+        long now = System.currentTimeMillis();
+        BackLocationRecord record = new BackLocationRecord(playerUuid, location, BackLocationRecord.REASON_DEATH, now);
+        deathBackCache.put(playerUuid, record);
+        backRepository.upsertDeathAsync(record).whenComplete((ignored, err) -> {
+            if (err != null) {
+                plugin().getLogger().log(Level.WARNING, "异步保存独立死亡返回点失败: " + playerUuid, err);
+                return;
+            }
+            publishCrossServer(ACTION_DEATH_BACK_SYNC, b -> b
+                    .put("playerUuid", playerUuid)
+                    .put("location", location)
                     .put("updatedAt", now));
         });
     }
@@ -700,6 +727,43 @@ public final class TeleportModule extends EssModule implements Listener {
             }
             BackLocationRecord rec = opt.get();
             backCache.put(uuid, rec);
+            executeBackTeleport(player, rec);
+        }));
+    }
+
+    private void handleBackDeath(CommandSender sender, CommandContext ctx) {
+        Player player = requirePlayer(sender);
+        if (player == null) {
+            return;
+        }
+        long remaining = getRemainingCooldownSeconds(player, backCooldowns,
+                PERM_BACK_BYPASS_COOLDOWN, "back.cooldown-seconds");
+        if (remaining > 0) {
+            send(player, "back.cooldown", remaining);
+            return;
+        }
+
+        UUID uuid = player.getUniqueId();
+        ModuleContext mc = requireContext();
+        BackLocationRecord cached = deathBackCache.get(uuid);
+        if (cached != null) {
+            executeBackTeleport(player, cached);
+            return;
+        }
+        backRepository.findDeathByPlayerAsync(uuid).whenComplete((opt, err) -> mc.runTask(player, () -> {
+            if (!player.isOnline()) {
+                return;
+            }
+            if (err != null) {
+                sendCore(player, "common.internal-error");
+                return;
+            }
+            if (opt == null || opt.isEmpty()) {
+                send(player, "back.no-death-location");
+                return;
+            }
+            BackLocationRecord rec = opt.get();
+            deathBackCache.put(uuid, rec);
             executeBackTeleport(player, rec);
         }));
     }
@@ -897,6 +961,18 @@ public final class TeleportModule extends EssModule implements Listener {
         }
         BackLocationRecord incoming = new BackLocationRecord(playerUuid, loc, reason, updatedAt);
         backCache.compute(playerUuid, (id, existing) ->
+                (existing == null || incoming.updatedAt() >= existing.updatedAt()) ? incoming : existing);
+    }
+
+    private void handleRemoteDeathBackSync(CrossServerMessage msg) {
+        UUID playerUuid = msg.getUuid("playerUuid");
+        ServerLocation loc = msg.getLocation("location");
+        long updatedAt = msg.getLong("updatedAt", System.currentTimeMillis());
+        if (playerUuid == null || loc == null) {
+            return;
+        }
+        BackLocationRecord incoming = new BackLocationRecord(playerUuid, loc, BackLocationRecord.REASON_DEATH, updatedAt);
+        deathBackCache.compute(playerUuid, (id, existing) ->
                 (existing == null || incoming.updatedAt() >= existing.updatedAt()) ? incoming : existing);
     }
 

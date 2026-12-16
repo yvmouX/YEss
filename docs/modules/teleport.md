@@ -15,7 +15,7 @@
     2. **`/tphere`（别名 `/s`）**：管理员将本服或远端节点玩家直接拉至自己身边。
     3. **`/tppos`**：传送至本服指定世界精确坐标，支持 `~` 与 `~<偏移量>` 相对坐标语法。
     4. **`/top`**：Folia/Canvas 区域线程安全升顶至当前列最高安全方块（自动兼容下界，不会传到 Y=128 基岩层之上）。
-    5. **`/back`**：通过核心 `PreTeleportHook` 与 `PlayerDeathEvent` 自动异步持久化上次传送前位置与死亡点，支持**跨服返回**与死亡返回独立权限校验。
+    5. **`/back` & `/back death`**：通过核心 `PreTeleportHook` 与 `PlayerDeathEvent` 自动异步持久化上次传送前位置与独立死亡点（`{prefix}death_locations`，不被后续普通传送覆盖），死亡提示按钮直达 `/back death`，支持**跨服返回**与死亡返回独立权限校验。
     6. **`/rtp`（别名 `/wild`、`/wilderness`）**：100% Paper/Folia/Canvas 区域线程安全的异步区块加载（`World#getChunkAtAsync`）随机落点探测，面积均匀采样、遵守世界边界、避开岩浆/水/火/仙人掌/虚空与可选树叶、探测失败不消耗冷却。
 - **共存建议**：
   - 若已安装 `HuskHomes` 负责 `/back` 与 `/rtp`，但仍需要轻量 `/tppos` 与 `/top`，可在 `modules/teleport.yml` 中仅开启 `features.tppos: true` 与 `features.top: true`，其余全部设为 `false`。
@@ -31,7 +31,7 @@
 /yess module enable teleport
 ```
 
-启用后自动初始化 `{prefix}back_locations` 表并释放 `plugins/YEss/modules/teleport.yml`。
+启用后自动初始化 `{prefix}back_locations` 与 `{prefix}death_locations` 表并释放 `plugins/YEss/modules/teleport.yml`。
 
 ### 方式二：修改 `config.yml`
 
@@ -55,7 +55,8 @@ modules:
 | `/tphere <player>` | `/s` | `features.tphere` | 将指定在线玩家立即拉送至自己身边 | `yess.teleport.tphere` | `op` | 仅玩家；支持跨服拉取远端玩家 |
 | `/tppos <x> <y> <z> [world]` | — | `features.tppos` | 传送至精确坐标（支持 `~`、`~10`、`~-5.5` 相对坐标） | `yess.teleport.tppos` | `op` | 仅玩家；本服指定世界（默认当前世界） |
 | `/top` | — | `features.top` | 安全传送至当前 `(x, z)` 列最高安全落点（下界自动截断在 `Y <= 123`） | `yess.teleport.top` | `op` | 仅玩家；本服区域线程安全 |
-| `/back` | — | `features.back` | 返回上一次传送前位置或死亡地点（支持跨服返回） | `yess.teleport.back` | `true` | 仅玩家；若上次记录为死亡点且开启校验，需额外拥有 `yess.teleport.back.death` |
+| `/back` | — | `features.back` | 返回上一次传送前位置或最近死亡地点（支持跨服返回） | `yess.teleport.back` | `true` | 仅玩家；若上次记录为死亡点且开启校验，需额外拥有 `yess.teleport.back.death` |
+| `/back death` | `/back d` | `features.back` | 直接返回最近一次死亡地点（独立存储，不被后续 `/world` / `/spawn` / `/home` 等普通传送覆盖） | `yess.teleport.back` | `true` | 仅玩家；若开启 `back.require-death-permission` 需同时拥有 `yess.teleport.back.death`；死亡提示点击按钮默认绑定此命令 |
 | `/rtp [world]` | `/wild`, `/wilderness` | `features.rtp` | 在当前或指定世界异步探测安全落点并随机传送 | `yess.teleport.rtp` | `true` | 仅玩家；Tab 补全仅显示允许的世界；本服随机探索 |
 
 ### 附加权限节点
@@ -88,8 +89,8 @@ modules:
 | 配置键 | 类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `tppos.safe-location` | Boolean | `false` | `/tppos` 是否自动修正安全落点（`false` 严格传送到指定坐标） |
-| `back.record-on-death` | Boolean | `true` | 玩家死亡时是否自动记录死亡点供 `/back` 使用 |
-| `back.death-notify.enabled` | Boolean | `true` | 玩家死亡记录死亡点后，是否向拥有返回权限（`yess.teleport.back`，开启 `require-death-permission` 时同时校验 `yess.teleport.back.death`）的玩家发送可点击 `/back` 提示（`messages.back.death-prompt` 留空亦可静默跳过） |
+| `back.record-on-death` | Boolean | `true` | 玩家死亡时是否自动记录死亡点供 `/back` 与 `/back death` 使用（同步写入独立 `{prefix}death_locations` 表，后续普通传送不会覆盖死亡点） |
+| `back.death-notify.enabled` | Boolean | `true` | 玩家死亡记录死亡点后，是否向拥有返回权限（`yess.teleport.back`，开启 `require-death-permission` 时同时校验 `yess.teleport.back.death`）的玩家发送可点击 `/back death` 提示（`messages.back.death-prompt` 留空亦可静默跳过） |
 | `back.death-notify.timing` | String | `"ON_RESPAWN"` | 死亡返回提示发送时机：`ON_RESPAWN`（点击重生后发送，位于聊天栏底部方便点击）或 `ON_DEATH`（死亡瞬间立即发送） |
 | `back.death-notify.delay-ticks` | Long | `1` | `ON_RESPAWN` 模式下重生后延迟发送 Tick 数（`0` 为立即发送） |
 | `back.record-on-back` | Boolean | `true` | 执行 `/back` 时是否也将出发点写入返回记录（支持连续两次 `/back` 来回切换） |
@@ -176,7 +177,20 @@ rtp:
 | `world` | `VARCHAR(128)` | 世界名 |
 | `x`, `y`, `z` | `DOUBLE` | 坐标 |
 | `yaw`, `pitch` | `FLOAT` | 视角朝向 |
-| `reason` | `VARCHAR(64)` | 记录原因（`teleport` 或 `death`；首次入服与死亡重生主城自动跳过记录以免覆盖） |
+| `reason` | `VARCHAR(64)` | 记录原因（`teleport` 或 `death`；首次入服、入服回主城与死亡重生主城自动跳过记录以免覆盖） |
+| `updated_at` | `BIGINT` | 更新毫秒时间戳 |
+
+### 数据表 `{prefix}death_locations`
+
+Schema v2 自动创建的独立死亡返回点表，仅在玩家死亡且 `back.record-on-death: true` 时更新，普通传送永不覆盖，供 `/back death`（`/back d`）及死亡提示点击按钮跨服使用：
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `player_uuid` | `VARCHAR(36) PK` | 玩家 UUID |
+| `server` | `VARCHAR(64)` | 死亡位置所在服务器 `server-id` |
+| `world` | `VARCHAR(128)` | 世界名 |
+| `x`, `y`, `z` | `DOUBLE` | 坐标 |
+| `yaw`, `pitch` | `FLOAT` | 视角朝向 |
 | `updated_at` | `BIGINT` | 更新毫秒时间戳 |
 
 ### 跨服消息频道（`mod:teleport`）
@@ -186,6 +200,7 @@ rtp:
 | `remote_tp_loc` | 定向投递至目标玩家所在服 | 管理员跨服 `/tphere` 或 `/tp <远端A> <本服B>` 时，通知远端服将玩家直接传送至指定 `ServerLocation` |
 | `remote_tp_player` | 定向投递至目标玩家所在服 | 管理员执行 `/tp <远端A> <远端B>` 时，通知 A 所在服调用 `teleportToPlayer` 定位并传往 B |
 | `back_sync` | 全网广播 | 玩家每次更新 `/back` 返回点写库后广播，其他节点按最新时间戳更新内存 `backCache` |
+| `death_back_sync` | 全网广播 | 玩家死亡更新独立死亡点写库后广播，其他节点按最新时间戳更新内存 `deathBackCache` |
 
 ---
 
