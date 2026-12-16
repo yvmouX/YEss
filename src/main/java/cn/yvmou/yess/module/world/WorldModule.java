@@ -4,6 +4,7 @@ import cn.yvmou.ylib.command.args.Argument;
 import cn.yvmou.ylib.command.context.CommandContext;
 import cn.yvmou.ylib.command.tree.CommandNode;
 import cn.yvmou.ylib.database.Database;
+import cn.yvmou.ylib.event.RespawnContext;
 import cn.yvmou.ylib.module.ModuleContext;
 import cn.yvmou.ylib.scheduler.UniversalTask;
 import cn.yvmou.yess.YEssPlugin;
@@ -28,6 +29,7 @@ import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventPriority;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.jetbrains.annotations.NotNull;
@@ -43,6 +45,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 
@@ -105,6 +108,9 @@ public final class WorldModule extends EssModule {
     private record ResolvedPlayerIdentity(@NotNull UUID uuid, @NotNull String name) {
     }
 
+    private record DeathDepartureGuard(@NotNull String worldLower, boolean respawnTeleportInFlight, long token) {
+    }
+
     private WorldRepository repository;
     private volatile WorldConfig config = WorldConfig.empty();
     private final WorldCatalog catalog = new WorldCatalog();
@@ -119,6 +125,9 @@ public final class WorldModule extends EssModule {
     private final Map<UUID, String> currentEnteredWorld = new ConcurrentHashMap<>();
     /** PreTeleportHook 捕获的源世界（供 MockBukkit 等不派发 PlayerChangedWorldEvent 时的 PostTeleportHook 兜底） */
     private final Map<UUID, String> pendingPreTeleportFromWorld = new ConcurrentHashMap<>();
+    /** 死亡离境保护态（防止死亡/重生切换世界或死亡界面退服把死亡点误写入上次离开位置） */
+    private final Map<UUID, DeathDepartureGuard> deathDepartureGuards = new ConcurrentHashMap<>();
+    private final AtomicLong deathGuardSequence = new AtomicLong();
     private final Map<UUID, Long> teleportCooldowns = new ConcurrentHashMap<>();
     private final Map<UUID, Long> notifyCooldowns = new ConcurrentHashMap<>();
     private final Map<String, CompletableFuture<Optional<RemoteWorldResolveResult>>> pendingSpawnResolves = new ConcurrentHashMap<>();
@@ -145,6 +154,7 @@ public final class WorldModule extends EssModule {
         preloadOnlinePlayersState(context);
 
         context.registerListener(new WorldRulesListener(this));
+        onPostRespawn(EventPriority.MONITOR, this::handlePlayerPostRespawn);
         registerPreTeleportHook(this::onBeforeTeleport);
         registerPostTeleportHook(this::onAfterTeleport);
 
@@ -436,7 +446,9 @@ public final class WorldModule extends EssModule {
 
         if (target.local()) {
             WorldConfig.EffectiveWorldRules rules = config.rulesForWorld(target.world());
-            sendPlain(sender, "info-line", "记忆上次位置", rules.rememberLastLocation() ? "开启" : "关闭");
+            sendPlain(sender, "info-line", "记忆上次位置",
+                    (rules.rememberLastLocation() ? "开启" : "关闭")
+                            + " (死亡清除: " + (rules.clearLastLocationOnDeath() ? "开启" : "关闭") + ")");
             sendPlain(sender, "info-line", "准入权限", rules.requirePermission() ? PERM_ACCESS_PREFIX + target.world().toLowerCase(Locale.ROOT) : "开放");
             sendPlain(sender, "info-line", "强制模式 / 飞行 / 鞘翅",
                     (rules.forcedGameMode() != null ? rules.forcedGameMode().name() : "不限")
@@ -875,6 +887,7 @@ public final class WorldModule extends EssModule {
                     send(player, "not-found", resolvedDest.location().world());
                     return;
                 }
+                final String fromWorldBeforeTp = player.getWorld() != null ? player.getWorld().getName() : "";
                 TeleportOptions opts = buildTeleportOptions(player, target, bypassChecks);
                 teleportService().teleport(player, resolvedDest.location(), opts).whenComplete((result, tpErr) -> {
                     if (tpErr != null || result == null) {
@@ -896,6 +909,12 @@ public final class WorldModule extends EssModule {
                                         resolvedDest.usedLastLocation() ? "teleported-cross-lastpos" : "teleported-cross-spawn",
                                         target.server(), worldDisplay);
                             }
+                        }
+                        if (result == CrossServerTeleportService.TeleportResult.SUCCESS
+                                && target.local()
+                                && wantLastPos
+                                && !resolvedDest.usedLastLocation()) {
+                            runOnEnterWithoutLastPos(player, fromWorldBeforeTp, resolvedDest.location().world());
                         }
                         if (onSuccess != null) {
                             onSuccess.accept(resolvedDest);
@@ -1040,6 +1059,17 @@ public final class WorldModule extends EssModule {
             pendingPreTeleportFromWorld.remove(uuid);
             return;
         }
+        // 死亡重生传送（含跨服重生）：绝不把重生前所在世界坐标写入上次位置，并锁定离境保护直到切换完成
+        if (isSpawnRespawnReason(reason)) {
+            pendingPreTeleportFromWorld.remove(uuid);
+            markRespawnTeleportInFlight(uuid, from.world());
+            return;
+        }
+        // 玩家处于死亡或死亡离境保护期：绝不把死亡坐标写入上次位置
+        if (player.isDead() || isDeathDepartureGuarded(uuid, from.world())) {
+            pendingPreTeleportFromWorld.remove(uuid);
+            return;
+        }
         pendingPreTeleportFromWorld.put(uuid, from.world());
         // 只要目标与源不是同一服务器的同一世界（包括同服跨世界或跨服切服），立刻保存离开前位置
         if (!from.isSameWorld(to)) {
@@ -1056,6 +1086,9 @@ public final class WorldModule extends EssModule {
             return;
         }
         UUID uuid = player.getUniqueId();
+        if (isSpawnRespawnReason(reason)) {
+            deathDepartureGuards.computeIfPresent(uuid, (k, existing) -> existing.respawnTeleportInFlight() ? null : existing);
+        }
         String fromWorldName = pendingPreTeleportFromWorld.remove(uuid);
         World currentWorld = player.getWorld();
         if (currentWorld == null) {
@@ -1163,11 +1196,128 @@ public final class WorldModule extends EssModule {
         });
     }
 
+    void handlePlayerDeath(@NotNull Player player) {
+        if (!isEnabled()) {
+            return;
+        }
+        World world = player.getWorld();
+        if (world == null) {
+            return;
+        }
+        UUID uuid = player.getUniqueId();
+        String worldName = world.getName();
+        deathDepartureGuards.put(uuid, new DeathDepartureGuard(
+                worldName.toLowerCase(Locale.ROOT), false, deathGuardSequence.incrementAndGet()
+        ));
+        if (config.rulesForWorld(worldName).clearLastLocationOnDeath()) {
+            clearPlayerLastLocationForLocalWorld(uuid, worldName);
+        }
+    }
+
+    private void handlePlayerPostRespawn(@NotNull RespawnContext ctx) {
+        if (!isEnabled()) {
+            return;
+        }
+        Player player = ctx.getPlayer();
+        UUID uuid = player.getUniqueId();
+        DeathDepartureGuard guard = deathDepartureGuards.get(uuid);
+        if (guard == null || guard.respawnTeleportInFlight()) {
+            return;
+        }
+        ModuleContext mc = getContext();
+        if (mc == null) {
+            deathDepartureGuards.remove(uuid, guard);
+            return;
+        }
+        // 延迟 4 tick（覆盖 SpawnModule 跨服重生 2 tick 延迟传送），同世界床/锚点重生后自动解除离境保护
+        mc.runLater(player, () -> deathDepartureGuards.remove(uuid, guard), 4L);
+    }
+
+    private void clearPlayerLastLocationForLocalWorld(@NotNull UUID playerUuid, @NotNull String worldName) {
+        String currentServer = serverId();
+        String ck = WorldCatalog.compositeKey(currentServer, worldName);
+        Map<String, WorldRepository.WorldLastLocationRecord> cached = lastLocationCache.get(playerUuid);
+        if (cached != null) {
+            cached.remove(ck);
+        }
+        repository.deleteLastLocationAsync(playerUuid, currentServer, worldName).whenComplete((deleted, err) -> {
+            if (err != null) {
+                plugin().getLogger().log(Level.WARNING, "死亡后清除玩家世界历史位置失败: " + playerUuid, err);
+                return;
+            }
+            publishCrossServer(ACTION_LASTPOS_SYNC, b -> b
+                    .put("playerUuid", playerUuid)
+                    .put("server", currentServer)
+                    .put("world", worldName)
+                    .put("deleted", true)
+                    .put("clearAll", false));
+        });
+    }
+
+    boolean isDeathDepartureGuarded(@NotNull UUID playerUuid, @Nullable String worldName) {
+        if (worldName == null || worldName.isBlank()) {
+            return false;
+        }
+        DeathDepartureGuard guard = deathDepartureGuards.get(playerUuid);
+        return guard != null && guard.worldLower().equals(worldName.toLowerCase(Locale.ROOT));
+    }
+
+    void clearDeathDepartureGuard(@NotNull UUID playerUuid, @Nullable String fromWorldName) {
+        if (fromWorldName == null || fromWorldName.isBlank()) {
+            return;
+        }
+        String lower = fromWorldName.toLowerCase(Locale.ROOT);
+        deathDepartureGuards.computeIfPresent(playerUuid,
+                (k, existing) -> existing.worldLower().equals(lower) ? null : existing);
+    }
+
+    private void markRespawnTeleportInFlight(@NotNull UUID playerUuid, @NotNull String fromWorldName) {
+        DeathDepartureGuard guard = new DeathDepartureGuard(
+                fromWorldName.toLowerCase(Locale.ROOT), true, deathGuardSequence.incrementAndGet()
+        );
+        deathDepartureGuards.put(playerUuid, guard);
+        ModuleContext mc = getContext();
+        if (mc != null && isEnabled()) {
+            mc.runLaterAsync(() -> deathDepartureGuards.remove(playerUuid, guard), 200L);
+        }
+    }
+
+    private static boolean isSpawnRespawnReason(@Nullable String reason) {
+        return reason != null && reason.startsWith("spawn:respawn");
+    }
+
+    private void runOnEnterWithoutLastPos(
+            @NotNull Player player,
+            @NotNull String fromWorldName,
+            @NotNull String targetWorldName
+    ) {
+        ModuleContext mc = getContext();
+        if (mc == null || !isEnabled()) {
+            return;
+        }
+        WorldConfig.EffectiveWorldRules rules = config.rulesForWorld(targetWorldName);
+        if (rules.onEnterWithoutLastpos().isEmpty()) {
+            return;
+        }
+        WorldActionExecutor.ActionContext actionCtx = new WorldActionExecutor.ActionContext(
+                player.getName(),
+                player.getUniqueId(),
+                targetWorldName,
+                rules.alias() != null ? rules.alias() : rules.displayName(),
+                serverId(),
+                fromWorldName
+        );
+        WorldActionExecutor.executeChain(mc, player, rules.onEnterWithoutLastpos(), actionCtx, placeholders(), false);
+    }
+
     void handlePlayerQuit(@NotNull Player player) {
         UUID uuid = player.getUniqueId();
         Location loc = player.getLocation();
         World world = loc.getWorld();
-        if (world != null && !isJoinRedirecting(uuid)) {
+        if (world != null
+                && !isJoinRedirecting(uuid)
+                && !player.isDead()
+                && !isDeathDepartureGuarded(uuid, world.getName())) {
             recordDepartureServerLocation(uuid, ServerLocation.fromBukkit(serverId(), loc));
             if (config.triggerLeaveOnQuit()) {
                 handleWorldLeave(player, world, true);
@@ -1176,6 +1326,7 @@ public final class WorldModule extends EssModule {
         localPlayerWorlds.remove(uuid);
         currentEnteredWorld.remove(uuid);
         pendingPreTeleportFromWorld.remove(uuid);
+        deathDepartureGuards.remove(uuid);
         teleportCooldowns.remove(uuid);
         notifyCooldowns.remove(uuid);
         lastLocationCache.remove(uuid);
@@ -1966,11 +2117,14 @@ public final class WorldModule extends EssModule {
                 final WorldConfig cfgSnapshot = this.config;
                 try {
                     scheduler().runTask(player, () -> {
-                        if (!player.isOnline() || isJoinRedirecting(uuid)) {
+                        if (!player.isOnline() || isJoinRedirecting(uuid) || player.isDead()) {
                             return;
                         }
                         Location loc = player.getLocation();
                         if (loc.getWorld() == null) {
+                            return;
+                        }
+                        if (isDeathDepartureGuarded(uuid, loc.getWorld().getName())) {
                             return;
                         }
                         if (!cfgSnapshot.rulesForWorld(loc.getWorld().getName()).rememberLastLocation()) {
@@ -1992,12 +2146,14 @@ public final class WorldModule extends EssModule {
         List<WorldRepository.WorldLastLocationRecord> batch = new ArrayList<>();
         long now = System.currentTimeMillis();
         for (Player player : Bukkit.getOnlinePlayers()) {
-            if (isJoinRedirecting(player.getUniqueId())) {
+            if (isJoinRedirecting(player.getUniqueId()) || player.isDead()) {
                 continue;
             }
             try {
                 Location loc = player.getLocation();
-                if (loc.getWorld() != null && shouldRememberLastLocationLocal(loc.getWorld().getName())) {
+                if (loc.getWorld() != null
+                        && !isDeathDepartureGuarded(player.getUniqueId(), loc.getWorld().getName())
+                        && shouldRememberLastLocationLocal(loc.getWorld().getName())) {
                     batch.add(new WorldRepository.WorldLastLocationRecord(
                             player.getUniqueId(), ServerLocation.fromBukkit(serverId(), loc), now
                     ));
@@ -2107,6 +2263,7 @@ public final class WorldModule extends EssModule {
         localPlayerWorlds.clear();
         currentEnteredWorld.clear();
         pendingPreTeleportFromWorld.clear();
+        deathDepartureGuards.clear();
         teleportCooldowns.clear();
         notifyCooldowns.clear();
     }

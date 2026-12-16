@@ -70,6 +70,8 @@ papi:
 defaults:
   # 是否记录玩家在该世界的上次位置，并在下次 /world 传送时优先回到上次位置
   remember-last-location: true
+  # 玩家在该世界死亡时，是否自动清除该世界的上次位置记录（避免死亡回主城后再进世界直接传回死亡点）
+  clear-last-location-on-death: true
   # 是否要求准入权限 yess.world.access.<世界名或别名>（或 yess.world.access.*）
   require-permission: false
   # 进入世界后强制切换的游戏模式（NONE 表示不干预；可选 SURVIVAL / CREATIVE / ADVENTURE / SPECTATOR）
@@ -91,6 +93,8 @@ defaults:
   on-enter: []
   # 玩家全网首次进入该世界时额外执行的动作链（写入 world_visits 跨服去重）
   on-first-enter: []
+  # 正常 /world 传送进入该世界且没有历史上次位置时额外执行的动作链（如首次进入或死亡清除后触发随机传送；--spawn 强制回出生点不触发）
+  on-enter-without-lastpos: []
   # 离开世界时执行的动作链
   on-leave: []
   # 传送预热与冷却默认参数（与核心 teleport 配置衔接）

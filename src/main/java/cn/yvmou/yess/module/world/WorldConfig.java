@@ -67,6 +67,7 @@ public final class WorldConfig {
 
     public record WorldDefaults(
             boolean rememberLastLocation,
+            boolean clearLastLocationOnDeath,
             boolean requirePermission,
             @Nullable GameMode forcedGameMode,
             @Nullable Boolean allowFly,
@@ -77,12 +78,13 @@ public final class WorldConfig {
             @NotNull List<String> blockedCommands,
             @NotNull List<String> onEnter,
             @NotNull List<String> onFirstEnter,
+            @NotNull List<String> onEnterWithoutLastpos,
             @NotNull List<String> onLeave,
             @NotNull TeleportSettings teleport
     ) {
         public static final WorldDefaults EMPTY = new WorldDefaults(
-                true, false, null, null, null, null, false, false,
-                List.of(), List.of(), List.of(), List.of(), TeleportSettings.EMPTY
+                true, true, false, null, null, null, null, false, false,
+                List.of(), List.of(), List.of(), List.of(), List.of(), TeleportSettings.EMPTY
         );
     }
 
@@ -98,6 +100,7 @@ public final class WorldConfig {
             boolean hidden,
             boolean enabled,
             @Nullable Boolean rememberLastLocation,
+            @Nullable Boolean clearLastLocationOnDeath,
             @Nullable Boolean requirePermission,
             boolean forcedGameModeSet,
             @Nullable GameMode forcedGameMode,
@@ -109,6 +112,7 @@ public final class WorldConfig {
             @Nullable List<String> blockedCommands,
             @Nullable List<String> onEnter,
             @Nullable List<String> onFirstEnter,
+            @Nullable List<String> onEnterWithoutLastpos,
             @Nullable List<String> onLeave,
             @Nullable TeleportSettings teleport
     ) {
@@ -131,6 +135,7 @@ public final class WorldConfig {
             boolean hidden,
             boolean enabled,
             boolean rememberLastLocation,
+            boolean clearLastLocationOnDeath,
             boolean requirePermission,
             @Nullable GameMode forcedGameMode,
             @Nullable Boolean allowFly,
@@ -141,6 +146,7 @@ public final class WorldConfig {
             @NotNull List<String> blockedCommands,
             @NotNull List<String> onEnter,
             @NotNull List<String> onFirstEnter,
+            @NotNull List<String> onEnterWithoutLastpos,
             @NotNull List<String> onLeave,
             @NotNull TeleportSettings teleport
     ) {
@@ -467,6 +473,7 @@ public final class WorldConfig {
                     false,
                     true,
                     !blacklisted && defaults.rememberLastLocation(),
+                    defaults.clearLastLocationOnDeath(),
                     defaults.requirePermission(),
                     defaults.forcedGameMode(),
                     defaults.allowFly(),
@@ -477,6 +484,7 @@ public final class WorldConfig {
                     defaults.blockedCommands(),
                     defaults.onEnter(),
                     defaults.onFirstEnter(),
+                    defaults.onEnterWithoutLastpos(),
                     defaults.onLeave(),
                     defaults.teleport()
             );
@@ -485,6 +493,9 @@ public final class WorldConfig {
         boolean remember = !blacklisted && (profile.rememberLastLocation() != null
                 ? profile.rememberLastLocation()
                 : defaults.rememberLastLocation());
+        boolean clearLastOnDeath = profile.clearLastLocationOnDeath() != null
+                ? profile.clearLastLocationOnDeath()
+                : defaults.clearLastLocationOnDeath();
         boolean requirePerm = profile.requirePermission() != null
                 ? profile.requirePermission()
                 : defaults.requirePermission();
@@ -497,6 +508,9 @@ public final class WorldConfig {
         List<String> blockedCmds = profile.blockedCommands() != null ? profile.blockedCommands() : defaults.blockedCommands();
         List<String> onEnter = profile.onEnter() != null ? profile.onEnter() : defaults.onEnter();
         List<String> onFirstEnter = profile.onFirstEnter() != null ? profile.onFirstEnter() : defaults.onFirstEnter();
+        List<String> onEnterWithoutLastpos = profile.onEnterWithoutLastpos() != null
+                ? profile.onEnterWithoutLastpos()
+                : defaults.onEnterWithoutLastpos();
         List<String> onLeave = profile.onLeave() != null ? profile.onLeave() : defaults.onLeave();
         TeleportSettings tp = profile.teleport() != null
                 ? profile.teleport().mergeOver(defaults.teleport())
@@ -515,6 +529,7 @@ public final class WorldConfig {
                 profile.hidden(),
                 profile.enabled(),
                 remember,
+                clearLastOnDeath,
                 requirePerm,
                 gm,
                 allowFly,
@@ -525,6 +540,7 @@ public final class WorldConfig {
                 blockedCmds,
                 onEnter,
                 onFirstEnter,
+                onEnterWithoutLastpos,
                 onLeave,
                 tp
         );
@@ -640,6 +656,7 @@ public final class WorldConfig {
             return WorldDefaults.EMPTY;
         }
         boolean remember = sec.getBoolean("remember-last-location", true);
+        boolean clearLastOnDeath = sec.getBoolean("clear-last-location-on-death", true);
         boolean requirePerm = sec.getBoolean("require-permission", false);
         GameMode forcedGm = parseGameMode(sec.getString("forced-gamemode"), "defaults", logger);
         Boolean allowFly = parseNullableBoolean(sec, "allow-fly", false);
@@ -650,12 +667,13 @@ public final class WorldConfig {
         List<String> blockedCmds = normalizeBlockedCommands(sec.getStringList("blocked-commands"));
         List<String> onEnter = immutableStringList(sec.getStringList("on-enter"));
         List<String> onFirstEnter = immutableStringList(sec.getStringList("on-first-enter"));
+        List<String> onEnterWithoutLastpos = immutableStringList(sec.getStringList("on-enter-without-lastpos"));
         List<String> onLeave = immutableStringList(sec.getStringList("on-leave"));
         TeleportSettings tp = TeleportSettings.fromSection(sec.getConfigurationSection("teleport"), false);
         return new WorldDefaults(
-                remember, requirePerm, forcedGm, allowFly, allowElytra, pvp,
+                remember, clearLastOnDeath, requirePerm, forcedGm, allowFly, allowElytra, pvp,
                 disableHunger, disableDamage, blockedCmds,
-                onEnter, onFirstEnter, onLeave, tp
+                onEnter, onFirstEnter, onEnterWithoutLastpos, onLeave, tp
         );
     }
 
@@ -697,6 +715,7 @@ public final class WorldConfig {
         boolean enabled = !sec.isSet("enabled") || sec.getBoolean("enabled", true);
 
         Boolean remember = parseNullableBoolean(sec, "remember-last-location", true);
+        Boolean clearLastOnDeath = parseNullableBoolean(sec, "clear-last-location-on-death", true);
         Boolean requirePerm = parseNullableBoolean(sec, "require-permission", true);
         boolean gmSet = sec.isSet("forced-gamemode");
         GameMode forcedGm = gmSet ? parseGameMode(sec.getString("forced-gamemode"), "worlds." + key, logger) : null;
@@ -711,6 +730,9 @@ public final class WorldConfig {
                 : null;
         List<String> onEnter = sec.isSet("on-enter") ? immutableStringList(sec.getStringList("on-enter")) : null;
         List<String> onFirstEnter = sec.isSet("on-first-enter") ? immutableStringList(sec.getStringList("on-first-enter")) : null;
+        List<String> onEnterWithoutLastpos = sec.isSet("on-enter-without-lastpos")
+                ? immutableStringList(sec.getStringList("on-enter-without-lastpos"))
+                : null;
         List<String> onLeave = sec.isSet("on-leave") ? immutableStringList(sec.getStringList("on-leave")) : null;
         TeleportSettings tp = (sec.isSet("teleport") && sec.isConfigurationSection("teleport"))
                 ? TeleportSettings.fromSection(sec.getConfigurationSection("teleport"), true)
@@ -728,6 +750,7 @@ public final class WorldConfig {
                 hidden,
                 enabled,
                 remember,
+                clearLastOnDeath,
                 requirePerm,
                 gmSet,
                 forcedGm,
@@ -739,6 +762,7 @@ public final class WorldConfig {
                 blockedCmds,
                 onEnter,
                 onFirstEnter,
+                onEnterWithoutLastpos,
                 onLeave,
                 tp
         );

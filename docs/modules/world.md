@@ -159,6 +159,7 @@ modules:
 | 配置键 | 类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `defaults.remember-last-location` | Boolean | `true` | 是否记录玩家离开该世界的坐标，并在下次 `/world` 传送时优先回到上次位置 |
+| `defaults.clear-last-location-on-death` | Boolean | `true` | 玩家在该世界死亡时是否立即清除其在该世界的历史上次位置（含内存缓存、数据库与跨服同步广播），并保护死亡/重生离开过程及死亡界面退服绝不将死亡坐标写入上次位置 |
 | `defaults.require-permission` | Boolean | `false` | 是否要求准入权限 `yess.world.access.<world_or_alias>`（或 `yess.world.access.*`） |
 | `defaults.forced-gamemode` | String | `"NONE"` | 进入世界后强制切换的游戏模式：`NONE`/`DEFAULT`/`OFF` 不干预；支持 `SURVIVAL`（`0`/`S`）、`CREATIVE`（`1`/`C`）、`ADVENTURE`（`2`/`A`）、`SPECTATOR`（`3`/`SP`） |
 | `defaults.allow-fly` | String / Boolean | `"NONE"` | 飞行控制：`NONE`/`DEFAULT`/`INHERIT` 不干预；`true` 进入时开启允许飞行；`false` 进入时立即落地取消飞行并拦截起飞（`PlayerToggleFlightEvent`） |
@@ -169,6 +170,7 @@ modules:
 | `defaults.blocked-commands` | List\<String\> | `[]` | 禁止玩家执行的命令列表（不含前导 `/`；自动转小写、支持多词子命令如 `"warp shop"`，匹配前自动折叠连续空白/制表符防双空格绕过，并剥离 `plugin:cmd` 命名空间前缀） |
 | `defaults.on-enter` | List\<String\> | `[]` | 每次进入世界时执行的动作链 |
 | `defaults.on-first-enter` | List\<String\> | `[]` | 玩家全网首次进入该世界时额外执行的动作链（由 `{prefix}world_visits` 原子去重） |
+| `defaults.on-enter-without-lastpos` | List\<String\> | `[]` | 正常 `/world` 传送进入本服世界（`remember-last-location: true` 且未加 `--spawn`）且**无历史上次位置**（如首次进入或死亡清除后）时额外执行的动作链；回到上次位置或显式 `--spawn` 均不触发 |
 | `defaults.on-leave` | List\<String\> | `[]` | 离开世界时执行的动作链 |
 | `defaults.teleport.warmup-seconds` | Integer | `0` | 默认世界传送读条预热秒数（省略时回退 `config.yml` 的 `teleport.default-warmup-seconds`） |
 | `defaults.teleport.cooldown-seconds` | Integer | `3` | 默认世界传送成功后的冷却秒数（`0` 表示无冷却；传送失败或取消不扣冷却） |
@@ -194,6 +196,7 @@ modules:
 | `hidden` | Boolean | `false` | 设为 `true` 后不在 `/world list`、`/worlds`、`/world gui` 与 Tab 补全中向普通玩家展示（拥有 `yess.world.seehidden` 可见；知道名称且具备准入权限时仍可直接 `/world <target>` 传送） |
 | `enabled` | Boolean | `true` | 是否启用本条配置项；设为 `false` 时跳过该条配置注册（典型用途：在单服环境下禁用预留的跨服世界别名映射，使其不出现在列表与 GUI 中） |
 | `remember-last-location` | Boolean / `"NONE"` | 继承 `defaults` | 覆写是否记录/优先回到该世界的上次离开位置（若世界位于全局 `last-location-blacklist` 则强制不记录；远端静态映射也可覆写该值以控制本服发起跨服传送时是否优先上次位置） |
+| `clear-last-location-on-death` | Boolean / `"NONE"` | 继承 `defaults` | 覆写该世界死亡时是否自动清除上次位置记录（设为 `false` 可保留死亡前的生前上次位置，且依然不会把死亡坐标覆盖写入） |
 | `require-permission` | Boolean / `"NONE"` | 继承 `defaults` | 覆写准入权限开关（远端静态映射与远端目录合并时以静态显式覆写优先） |
 | `forced-gamemode` | String | 继承 `defaults` | 覆写强制游戏模式（设 `"NONE"` 可显式取消全局默认强制模式；仅对本服世界生效，跨服世界规则由目标子服本地配置生效） |
 | `allow-fly` | Boolean / `"NONE"` | 继承 `defaults` | 覆写飞行控制 |
@@ -204,6 +207,7 @@ modules:
 | `blocked-commands` | List\<String\> | 继承 `defaults` | 覆写本世界禁用命令列表（写 `[]` 可清空全局默认禁用命令） |
 | `on-enter` | List\<String\> | 继承 `defaults` | 覆写每次进入世界的动作链（写 `[]` 可清空全局默认） |
 | `on-first-enter` | List\<String\> | 继承 `defaults` | 覆写全网首次进入世界的动作链 |
+| `on-enter-without-lastpos` | List\<String\> | 继承 `defaults` | 覆写正常进入本服世界且无历史上次位置时的动作链（如 `[delay:1][console] customrtp %player% world ...`，写 `[]` 可清空全局默认） |
 | `on-leave` | List\<String\> | 继承 `defaults` | 覆写离开世界的动作链 |
 | `teleport.*` | Section | 按子键覆写 `defaults.teleport` | 可单独覆盖 `warmup-seconds`、`cooldown-seconds`、`cancel-on-move`、`cancel-on-damage`、`safe-location`（本服与跨服静态映射均支持） |
 
@@ -214,7 +218,7 @@ modules:
 - **前缀控制**：默认省略 `messages.prefix` 时自动继承核心语言文件的 `prefix`；若显式设置 `messages.prefix: ""` 则不附加前缀，设置自定义文本则使用该前缀（`help-*`、`list-*`、`info-*` 固定无前缀输出）。
 - **静默禁用单条提示**：将任意 `messages.<key>` 显式设为 `""`（空字符串或纯空白）即可彻底静默跳过该条提示（不发前缀、不发空行、不回退默认文案）。**切勿删除该键或设为 `null`**，否则会自动回退 JAR 内置默认文案。
 
-### 4.6 动作链完整语法指南（`on-enter` / `on-first-enter` / `on-leave`）
+### 4.6 动作链完整语法指南（`on-enter` / `on-first-enter` / `on-enter-without-lastpos` / `on-leave`）
 
 世界进出动作链由 `WorldActionExecutor` 解析并按声明顺序线程安全地调度执行，**所有动作标签均不区分大小写**。
 

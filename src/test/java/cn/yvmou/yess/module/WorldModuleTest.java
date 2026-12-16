@@ -19,7 +19,9 @@ import cn.yvmou.yess.module.world.WorldModule;
 import cn.yvmou.yess.module.world.WorldRepository;
 import cn.yvmou.yess.sync.CrossServerMessage;
 import cn.yvmou.yess.sync.CrossServerService;
+import cn.yvmou.yess.sync.TeleportOptions;
 import com.destroystokyo.paper.event.player.PlayerElytraBoostEvent;
+import com.destroystokyo.paper.event.player.PlayerPostRespawnEvent;
 import com.google.gson.JsonArray;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
@@ -45,6 +47,7 @@ import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityToggleGlideEvent;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
+import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryAction;
 import org.bukkit.event.inventory.InventoryClickEvent;
@@ -1876,6 +1879,158 @@ class WorldModuleTest {
         List<String> infoLines = drainAllPlain(survivalOp);
         assertTrue(infoLines.stream().anyMatch(l -> l.contains("鞘翅") && l.contains("禁止")),
                 "/world info must display allow-elytra status, got: " + infoLines);
+    }
+
+    // =========================================================================
+    // 10. 死亡清除上次位置、禁止记录死亡/重生坐标与无上次位置动作链（on-enter-without-lastpos）
+    // =========================================================================
+
+    @Test
+    void deathClearsLastLocationGuardsRespawnDepartureAndRunsNoLastPosActions() throws Exception {
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.WORLD));
+        WorldModule worldMod = (WorldModule) plugin.moduleManager().getModule(ModuleIds.WORLD).orElseThrow();
+        worldMod.moduleConfig().set("defaults.teleport.cooldown-seconds", 0);
+        worldMod.moduleConfig().set("defaults.teleport.warmup-seconds", 0);
+        worldMod.moduleConfig().set("defaults.clear-last-location-on-death", true);
+        worldMod.moduleConfig().set("worlds.world.remember-last-location", true);
+        worldMod.moduleConfig().set("worlds.world.clear-last-location-on-death", true);
+        worldMod.moduleConfig().set("worlds.world.on-enter-without-lastpos", List.of(
+                "[delay:1][message] <gold>NO_LASTPOS_TRIGGERED:%world%:%from_world%"
+        ));
+        worldMod.moduleConfig().set("worlds.world_resource.remember-last-location", true);
+        worldMod.moduleConfig().set("worlds.world_resource.clear-last-location-on-death", false);
+        worldMod.moduleConfig().set("worlds.world_arena.remember-last-location", false);
+        worldMod.saveModuleConfig();
+        assertTrue(plugin.reloadSingleModule(ModuleIds.WORLD));
+
+        prepareSafeSpot(mainWorld, 40, 65, 40);
+        prepareSafeSpot(mainWorld, 120, 65, 120);
+        prepareSafeSpot(resourceWorld, 55, 65, 55);
+        prepareSafeSpot(resourceWorld, 99, 65, 99);
+        prepareSafeSpot(arenaWorld, 0, 64, 0);
+
+        PlayerMock hero = server.addPlayer("DeathGuardHero");
+        hero.setOp(false);
+        hero.teleport(new Location(mainWorld, 40.5, 65.0, 40.5));
+        scheduler.tick(3);
+
+        // 1. 正常存活离开 world -> 记录上次位置 (40.5, 65, 40.5)，再 /world world 回到该点且不触发 on-enter-without-lastpos
+        assertTrue(hero.performCommand("world world_arena"));
+        assertEquals("world_arena", hero.getWorld().getName());
+        Optional<WorldRepository.WorldLastLocationRecord> livingSaved = worldMod.repository()
+                .findLastLocationAsync(hero.getUniqueId(), "survival-1", "world").join();
+        assertTrue(livingSaved.isPresent(), "Living departure from world must save last location");
+        assertEquals(40.5, livingSaved.get().location().x(), 0.2);
+
+        drainMessages(hero);
+        assertTrue(hero.performCommand("world world"));
+        scheduler.tick(3);
+        assertEquals("world", hero.getWorld().getName());
+        assertEquals(40.5, hero.getLocation().getX(), 1.0, "Normal return with lastpos must go to saved living spot");
+        List<String> returnWithLastPosMsgs = drainAllPlain(hero);
+        assertTrue(returnWithLastPosMsgs.stream().noneMatch(m -> m.contains("NO_LASTPOS_TRIGGERED")),
+                "Returning to saved last location must NOT trigger on-enter-without-lastpos: " + returnWithLastPosMsgs);
+
+        // 2. 在 world 的 (120.5, 65, 120.5) 死亡 -> 立即清空缓存与数据库记录，并发送跨服删除同步
+        Location deathSpot = new Location(mainWorld, 120.5, 65.0, 120.5);
+        hero.teleport(deathSpot);
+        fakeBus.published.clear();
+        Bukkit.getPluginManager().callEvent(new PlayerDeathEvent(hero, null, List.of(), 0, (Component) null));
+
+        assertFalse(worldMod.getCachedLastLocations(hero.getUniqueId()).containsKey("survival-1:world"),
+                "Cached last location for death world must be cleared immediately");
+        assertTrue(worldMod.repository().findLastLocationAsync(hero.getUniqueId(), "survival-1", "world").join().isEmpty(),
+                "Database last location for death world must be deleted on death");
+        assertTrue(fakeBus.published.stream().anyMatch(m ->
+                        m.payload().contains(WorldModule.ACTION_LASTPOS_SYNC)
+                                && m.payload().contains("\"world\":\"world\"")
+                                && m.payload().contains("\"deleted\":true")
+                                && m.payload().contains("\"clearAll\":false")),
+                "Death clear must broadcast cross-server lastpos deletion");
+
+        // 3. 死亡后重生跨世界（PlayerTeleportEvent 与 spawn:respawn 传送钩子）均不得把死亡点写回上次位置
+        Location arenaSpawn = new Location(arenaWorld, 0.5, 64.0, 0.5);
+        Bukkit.getPluginManager().callEvent(new PlayerTeleportEvent(
+                hero, deathSpot, arenaSpawn, PlayerTeleportEvent.TeleportCause.PLUGIN));
+        assertTrue(worldMod.repository().findLastLocationAsync(hero.getUniqueId(), "survival-1", "world").join().isEmpty(),
+                "Respawn PlayerTeleportEvent must NOT record death spot into last location");
+
+        plugin.teleportService().teleport(hero, ServerLocation.fromBukkit("survival-1", arenaSpawn),
+                TeleportOptions.builder().warmupSeconds(0).bypassWarmup(true).safeLocation(false).reason("spawn:respawn").build()).join();
+        Bukkit.getPluginManager().callEvent(new PlayerChangedWorldEvent(hero, mainWorld));
+        assertTrue(worldMod.repository().findLastLocationAsync(hero.getUniqueId(), "survival-1", "world").join().isEmpty(),
+                "spawn:respawn teleport must NOT record death spot into last location");
+
+        // 4. 在主城重生后，通过控制台命令 yess:world tp world <player> 回到主世界 -> 落世界出生点（非死亡点）且触发 on-enter-without-lastpos
+        drainMessages(hero);
+        assertTrue(Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "world tp world " + hero.getName()));
+        scheduler.tick(3);
+        assertEquals("world", hero.getWorld().getName());
+        assertEquals(0.5, hero.getLocation().getX(), 1.5, "Returning after death must land at world spawn, not death spot");
+        assertTrue(Math.abs(hero.getLocation().getX() - 120.5) > 20.0, "Must not return to death location");
+        List<String> noLastPosMsgs = drainAllPlain(hero);
+        assertTrue(noLastPosMsgs.stream().anyMatch(m -> m.contains("NO_LASTPOS_TRIGGERED:world:world_arena")),
+                "Entering without lastpos must run on-enter-without-lastpos, got: " + noLastPosMsgs);
+
+        // 5. 显式 --spawn / /world spawn 强制回出生点时，绝不触发 on-enter-without-lastpos
+        hero.teleport(arenaSpawn);
+        worldMod.repository().deleteLastLocationAsync(hero.getUniqueId(), "survival-1", "world").join();
+        drainMessages(hero);
+        assertTrue(hero.performCommand("world spawn world"));
+        scheduler.tick(3);
+        assertEquals("world", hero.getWorld().getName());
+        List<String> forceSpawnMsgs = drainAllPlain(hero);
+        assertTrue(forceSpawnMsgs.stream().noneMatch(m -> m.contains("NO_LASTPOS_TRIGGERED")),
+                "Explicit /world spawn must NOT trigger on-enter-without-lastpos: " + forceSpawnMsgs);
+
+        // 6. 死亡界面直接退服 -> 不得把死亡坐标写入上次位置
+        PlayerMock quitDead = server.addPlayer("QuitOnDeathScreen");
+        quitDead.setOp(false);
+        quitDead.teleport(deathSpot);
+        Bukkit.getPluginManager().callEvent(new PlayerDeathEvent(quitDead, null, List.of(), 0, (Component) null));
+        Bukkit.getPluginManager().callEvent(new PlayerQuitEvent(quitDead, Component.empty()));
+        assertTrue(worldMod.repository().findLastLocationAsync(quitDead.getUniqueId(), "survival-1", "world").join().isEmpty(),
+                "Quitting after death must NOT record death spot as last location");
+
+        // 7. 单世界覆写 clear-last-location-on-death: false -> 死亡保留生前旧坐标，且不覆盖为死亡点
+        PlayerMock keeper = server.addPlayer("KeepOldLastPos");
+        keeper.setOp(false);
+        keeper.teleport(new Location(resourceWorld, 55.5, 65.0, 55.5));
+        assertTrue(keeper.performCommand("world world_arena"));
+        assertEquals(55.5, worldMod.repository()
+                .findLastLocationAsync(keeper.getUniqueId(), "survival-1", "world_resource").join()
+                .orElseThrow().location().x(), 0.2);
+
+        keeper.teleport(new Location(resourceWorld, 99.5, 65.0, 99.5));
+        Bukkit.getPluginManager().callEvent(new PlayerDeathEvent(keeper, null, List.of(), 0, (Component) null));
+        Bukkit.getPluginManager().callEvent(new PlayerTeleportEvent(
+                keeper, new Location(resourceWorld, 99.5, 65.0, 99.5), arenaSpawn, PlayerTeleportEvent.TeleportCause.PLUGIN));
+        WorldRepository.WorldLastLocationRecord kept = worldMod.repository()
+                .findLastLocationAsync(keeper.getUniqueId(), "survival-1", "world_resource").join().orElseThrow();
+        assertEquals(55.5, kept.location().x(), 0.2,
+                "clear-last-location-on-death=false must preserve prior living lastpos without overwriting with death spot");
+
+        // 8. 同世界床重生后 4 tick 解除死亡离境保护，后续正常存活离开可重新记录上次位置
+        PlayerMock bedPlayer = server.addPlayer("SameWorldBedRespawn");
+        bedPlayer.setOp(false);
+        bedPlayer.teleport(deathSpot);
+        Bukkit.getPluginManager().callEvent(new PlayerDeathEvent(bedPlayer, null, List.of(), 0, (Component) null));
+        Location bedSpot = new Location(mainWorld, 40.5, 65.0, 40.5);
+        bedPlayer.teleport(bedSpot);
+        Bukkit.getPluginManager().callEvent(new PlayerPostRespawnEvent(bedPlayer, bedSpot, true));
+        scheduler.tick(5);
+        assertTrue(bedPlayer.performCommand("world world_arena"));
+        Optional<WorldRepository.WorldLastLocationRecord> afterBedLeave = worldMod.repository()
+                .findLastLocationAsync(bedPlayer.getUniqueId(), "survival-1", "world").join();
+        assertTrue(afterBedLeave.isPresent(), "After same-world respawn guard expires, living departure must record normally");
+        assertEquals(40.5, afterBedLeave.get().location().x(), 0.2);
+
+        // 9. /world info 正确展示死亡清除状态
+        drainMessages(hero);
+        assertTrue(hero.performCommand("world info world"));
+        List<String> infoWorld = drainAllPlain(hero);
+        assertTrue(infoWorld.stream().anyMatch(l -> l.contains("死亡清除") && l.contains("开启")),
+                "/world info must display clear-last-location-on-death=true: " + infoWorld);
     }
 
     // ==================== 辅助工具 ====================

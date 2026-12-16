@@ -17,6 +17,7 @@ import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityToggleGlideEvent;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
+import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.entity.PotionSplashEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
@@ -134,8 +135,10 @@ final class WorldRulesListener implements Listener {
         }
         Player player = event.getPlayer();
         module.updateLocalPlayerWorld(player.getUniqueId(), to.getWorld().getName());
-        // 跨服落地或 spawn 首登/入服回主城重定向期间，不把途经默认世界坐标覆盖为玩家在该世界的历史位置
-        if (module.isJoinRedirecting(player.getUniqueId())) {
+        // 跨服落地、spawn 首登/入服回主城重定向或死亡/重生离开原世界期间，绝不把途经/死亡坐标写入上次位置
+        if (module.isJoinRedirecting(player.getUniqueId())
+                || player.isDead()
+                || module.isDeathDepartureGuarded(player.getUniqueId(), from.getWorld().getName())) {
             return;
         }
         module.recordDepartureLocation(player, from);
@@ -156,9 +159,15 @@ final class WorldRulesListener implements Listener {
             return;
         }
         if (fromWorld != null) {
+            module.clearDeathDepartureGuard(player.getUniqueId(), fromWorld.getName());
             module.handleWorldLeave(player, fromWorld, true);
         }
         module.handleWorldEnter(player, fromWorld == null ? null : fromWorld.getName(), toWorld, true, true);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerDeath(PlayerDeathEvent event) {
+        module.handlePlayerDeath(event.getEntity());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
