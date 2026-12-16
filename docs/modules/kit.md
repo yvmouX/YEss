@@ -79,7 +79,7 @@ modules:
 
 | 配置键 | 类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `inventory-full-policy` | String | `DROP` | 领取礼包时背包空位不足的处理策略：<br>• `DROP`：多余物品安全自然掉落到玩家脚下<br>• `REJECT`：在扣次数前拒绝领取并提示所需空槽数，不消耗冷却与次数 |
+| `inventory-full-policy` | String | `DROP` | 领取礼包时背包空位不足的兜底处理策略（当 `hooks.sweetmail.enabled: false` 或 SweetMail 不可用时生效）：<br>• `DROP`：多余物品安全自然掉落到玩家脚下<br>• `REJECT`：在扣次数前拒绝领取并提示所需空槽数，不消耗冷却与次数 |
 | `require-per-kit-permission` | Boolean | `false` | 是否强制为每个未自定义权限字段的礼包校验 `yess.kit.claim.<礼包名>` |
 | `auto-equip.default-enabled` | Boolean | `false` | 是否默认对所有礼包启用自动穿戴（`false` 时仅对经 `/kit setautoequip <name> true` 开启的单个礼包生效） |
 | `auto-equip.conflict-policy` | String | `EMPTY_ONLY` | 装备槽已有穿戴时的冲突策略：<br>• `EMPTY_ONLY`：仅空槽自动穿戴，已有装备则礼包装备放入背包（推荐）<br>• `REPLACE`：强制穿戴礼包装备，原槽位装备退回背包（满则掉落） |
@@ -89,7 +89,13 @@ modules:
 | `gui.editor-title` | String | `"<dark_green>编辑礼包：<white>{0}</white> <dark_gray>(关闭保存)"` | 编辑 GUI 标题（支持 MiniMessage，`{0}` 为礼包展示名） |
 | `first-join.enabled` | Boolean | `true` | 是否启用首次入服自动发放 `first_join = true` 礼包 |
 | `first-join.delay-ticks` | Long | `20` | 玩家登录后延迟发放新手礼包的 tick 数（最低 `1`，默认 `20` tick = `1` 秒） |
-| `messages.*` | Section | 见模板 | 全部领取、冷却、限次、背包满、管理操作与可点击列表文案；将任意项设为 `""`（空字符串）即可静默禁用该条提示（如 `first-join-granted: ""` 静音关闭新手礼包入服提示，不发前缀也不发空行；**切勿写成 `null` 或删除该键**，缺失键会回退默认值） |
+| `hooks.sweetmail.enabled` | Boolean | `false` | 可选 SweetMail 邮箱联动总开关：开启且服务端已启用 SweetMail 时，`/kit get`、`/kit give` 与首次入服发放的背包溢出物品自动打包为系统邮件寄送至玩家邮箱，发送失败仍自动掉落脚下防丢物 |
+| `hooks.sweetmail.sender` | String | `"系统"` | 系统邮件发件人显示名称（支持自定义如 `"系统"`、`"温妮"`，同步传入 `messages.overflow-mailed` 的 `{1}`） |
+| `hooks.sweetmail.title` | String | `"【礼包补发】{kit}"` | 系统邮件标题（支持 `{kit}`、`{count}`、`{sender}`） |
+| `hooks.sweetmail.icon` | String | `"CHEST"` | SweetMail 邮件图标（支持原版材质、`物品ID#CMD`、`craftengine-ID` 等） |
+| `hooks.sweetmail.expire-days` | Integer | `30` | 邮件附件过期天数（`0` 表示永不过期） |
+| `hooks.sweetmail.content` | List\<String\> | 见模板 | 系统邮件正文（每项对应一页，支持 `{kit}`、`{count}`、`{sender}`） |
+| `messages.*` | Section | 见模板 | 全部领取、冷却、限次、背包满、SweetMail 邮件补发提示（`overflow-mailed`）、管理操作与可点击列表文案；将任意项设为 `""`（空字符串）即可静默禁用该条提示（如 `first-join-granted: ""` 静音关闭新手礼包入服提示，不发前缀也不发空行；**切勿写成 `null` 或删除该键**，缺失键会回退默认值） |
 
 ### 典型 YAML 配置示例
 

@@ -2,7 +2,7 @@
 # YEss 模块配置：kit（跨服礼包系统，数据库共享与跨服防重领）
 # ==============================================================================
 
-# 领取礼包时背包空间不足的处理策略：
+# 领取礼包时背包空间不足的处理策略（当下方 hooks.sweetmail.enabled 为 false 或 SweetMail 不可用时生效）：
 #   DROP   - 将多余物品安全掉落到玩家脚下（默认）
 #   REJECT - 拒绝领取且不消耗冷却与领取次数
 inventory-full-policy: DROP
@@ -33,6 +33,26 @@ first-join:
   # 玩家登录后延迟多少 tick 发放（默认 20 tick = 1 秒）
   delay-ticks: 20
 
+# 第三方可选软挂钩（未安装对应插件时自动静默降级，零报错）
+hooks:
+  sweetmail:
+    # 是否启用 SweetMail 邮箱联动：开启且服务器已安装启用 SweetMail 时，
+    # 发放礼包（/kit get、/kit give、首次入服新手礼包）背包空间不足的溢出物品自动打包为系统邮件寄送至玩家邮箱；
+    # 若发送失败则自动回退为掉落至脚下以防丢物
+    enabled: false
+    # 系统邮件发件人显示名称（如 "系统"、"温妮" 等，同时会传入下方 overflow-mailed 提示的 {1}）
+    sender: "系统"
+    # 系统邮件标题（占位符：{kit}=礼包展示名, {count}=溢出物品组数, {sender}=发件人名称）
+    title: "【礼包补发】{kit}"
+    # 邮件图标（支持原版材质如 CHEST / ENDER_CHEST、物品ID#CMD、craftengine-ID 等 SweetMail 图标语法）
+    icon: "CHEST"
+    # 邮件附件过期天数（0 表示永不过期）
+    expire-days: 30
+    # 邮件正文（每行对应书与笔的一页；占位符：{kit}, {count}, {sender}）
+    content:
+      - "你在领取礼包【{kit}】时背包空间不足，"
+      - "{sender}已将剩余 {count} 组物品打包寄送至你的邮箱，请及时查收附件！"
+
 messages:
   usage: "<gray>用法：<yellow>/kit [list|get|preview|create|edit|delete|give|setcooldown|setmax|setfirstjoin|setautoequip]</yellow>"
   invalid-name: "<red>礼包名称仅允许字母、数字、下划线和短横线（1~48 字符）。"
@@ -45,6 +65,8 @@ messages:
   max-claims-reached: "<red>礼包 <white>{0}</white> 已达到最大领取次数上限（<yellow>{1}/{2}</yellow>）。"
   claimed: "<green>成功领取礼包 <aqua>{0}</aqua>！"
   claimed-dropped: "<green>成功领取礼包 <aqua>{0}</aqua>！（背包空间不足，部分物品已掉落至脚下）"
+  # SweetMail 溢出邮件寄送提示（占位符：{0}=溢出物品组数, {1}=邮件发件人名称, {2}=礼包展示名；留空 "" 静默跳过）
+  overflow-mailed: "<#FBBF24>背包空间不足，剩余 <white>{0}</white> 组礼包物品已由{1}寄送至你的邮箱，请输入 <#FDE047>/mail</#FDE047> 或前往邮局查收！"
   first-join-granted: "<green>欢迎加入服务器！已为你自动发放新手礼包 <aqua>{0}</aqua>。"
   created: "<green>已创建礼包 <aqua>{0}</aqua>，请将礼包物品放入界面中，关闭窗口即可自动保存并跨服同步。"
   created-console: "<green>已创建空礼包 <aqua>{0}</aqua>，请在游戏内使用 <yellow>/kit edit {0}</yellow> 放入物品。"

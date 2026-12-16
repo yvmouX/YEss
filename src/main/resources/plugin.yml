@@ -16,6 +16,7 @@ softdepend:
   - Vault
   - Dominion
   - CraftEngine
+  - SweetMail
 permissions:
   yess.admin:
     description: YEss 核心管理员全部权限

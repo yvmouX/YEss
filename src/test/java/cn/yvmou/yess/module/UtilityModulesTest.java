@@ -15,6 +15,7 @@ import cn.yvmou.yess.module.kit.KitGuiHolders;
 import cn.yvmou.yess.module.kit.KitItemSerializer;
 import cn.yvmou.yess.module.kit.KitModule;
 import cn.yvmou.yess.module.kit.KitRepository;
+import cn.yvmou.yess.module.kit.SweetMailKitHook;
 import cn.yvmou.yess.module.playerinfo.PlayerInfoModule;
 import cn.yvmou.yess.module.playerinfo.PlaytimeLeaderboardRepository;
 import cn.yvmou.yess.module.playerutility.PlayerUtilityModule;
@@ -57,9 +58,13 @@ import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
+import java.io.File;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -67,7 +72,9 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -662,6 +669,149 @@ class UtilityModulesTest {
         assertEquals(Material.TURTLE_HELMET, fullBag.getInventory().getHelmet().getType(),
                 "REJECT check should allow pure armor kit when target armor slots are empty");
         assertEquals(Material.ELYTRA, fullBag.getInventory().getChestplate().getType());
+    }
+
+    @Test
+    void kitSweetMailOverflowHookDeliveryFallbackAndReflectionContract() throws Exception {
+        assertTrue(plugin.enableModuleAndSave(ModuleIds.KIT));
+        KitModule mod = (KitModule) plugin.moduleManager().getModule(ModuleIds.KIT).orElseThrow();
+
+        ItemStack[] bundle = new ItemStack[9];
+        bundle[0] = new ItemStack(Material.IRON_SWORD, 1);
+        bundle[1] = new ItemStack(Material.IRON_PICKAXE, 1);
+        bundle[2] = new ItemStack(Material.IRON_AXE, 1);
+        bundle[3] = new ItemStack(Material.IRON_SHOVEL, 1);
+        bundle[4] = new ItemStack(Material.IRON_HOE, 1);
+        String blob = KitItemSerializer.serializeToBase64(bundle);
+
+        mod.repository().saveKit(new KitDefinition(
+                "supply", "<green>新手补给", null, 0L, 0, false, false, blob, System.currentTimeMillis()
+        ));
+        mod.reloadKitCacheAsync().get();
+
+        AtomicBoolean shouldSucceed = new AtomicBoolean(true);
+        AtomicInteger mailCalls = new AtomicInteger(0);
+        AtomicReference<String> capturedSender = new AtomicReference<>();
+        AtomicReference<String> capturedTitle = new AtomicReference<>();
+        AtomicReference<String> capturedIcon = new AtomicReference<>();
+        AtomicReference<List<String>> capturedPages = new AtomicReference<>();
+        AtomicReference<List<ItemStack>> capturedItems = new AtomicReference<>();
+        AtomicLong capturedExpire = new AtomicLong(0L);
+
+        mod.sweetMailHook().setOverrideBackend((receiver, sender, title, icon, pages, items, expireAt) -> {
+            mailCalls.incrementAndGet();
+            capturedSender.set(sender);
+            capturedTitle.set(title);
+            capturedIcon.set(icon);
+            capturedPages.set(pages);
+            capturedItems.set(items);
+            capturedExpire.set(expireAt);
+            return shouldSucceed.get();
+        });
+
+        // 1. 启用 SweetMail 钩子（即使配置了 inventory-full-policy=REJECT 也不拒领，溢出 4 组进邮箱并发送正确提示）
+        mod.moduleConfig().set("inventory-full-policy", "REJECT");
+        mod.moduleConfig().set("hooks.sweetmail.enabled", true);
+        mod.moduleConfig().set("hooks.sweetmail.sender", "系统");
+
+        PlayerMock fullPlayer = server.addPlayer("MailOverflowPlayer");
+        fullPlayer.setOp(true);
+        // 仅留 1 个普通空位（同时填满 MockBukkit 的盔甲/副手槽以贴近真实 Paper addItem 仅写入 0..35 槽的行为）
+        fillPlayerBagExcept(fullPlayer, 1, Material.STONE);
+        while (fullPlayer.nextComponentMessage() != null) {
+            // drain
+        }
+
+        assertTrue(fullPlayer.performCommand("kit get supply"));
+        assertEquals(1, mailCalls.get(), "Overflow items must be bundled into a single SweetMail mail");
+        assertEquals("系统", capturedSender.get());
+        assertEquals("【礼包补发】新手补给", capturedTitle.get());
+        assertEquals("CHEST", capturedIcon.get());
+        assertTrue(capturedExpire.get() > System.currentTimeMillis());
+        assertEquals(4, capturedItems.get().size());
+        assertTrue(capturedPages.get().stream().anyMatch(p -> p.contains("4") && p.contains("系统")));
+        assertTrue(fullPlayer.getInventory().contains(Material.IRON_SWORD), "First item should enter the remaining inventory slot");
+        assertTrue(fullPlayer.getWorld().getEntitiesByClass(org.bukkit.entity.Item.class).isEmpty(),
+                "Successfully mailed overflow items must not drop on the ground");
+
+        List<String> msgs = new ArrayList<>();
+        Component c;
+        while ((c = fullPlayer.nextComponentMessage()) != null) {
+            msgs.add(PlainTextComponentSerializer.plainText().serialize(c));
+        }
+        assertTrue(msgs.stream().anyMatch(m -> m.contains("背包空间不足，剩余 4 组礼包物品已由系统寄送至你的邮箱，请输入 /mail 或前往邮局查收！")),
+                "Expected SweetMail overflow prompt with sender '系统', got: " + msgs);
+
+        // 2. 自定义发件人（例如 "温妮"）+ /kit give 同样生效
+        mod.moduleConfig().set("hooks.sweetmail.sender", "温妮");
+        PlayerMock admin = server.addPlayer("MailKitAdmin");
+        admin.setOp(true);
+        PlayerMock giveTarget = server.addPlayer("MailGiveTarget");
+        fillPlayerBagExcept(giveTarget, 0, Material.DIRT);
+        while (giveTarget.nextComponentMessage() != null) {
+            // drain
+        }
+        assertTrue(admin.performCommand("kit give MailGiveTarget supply"));
+        assertEquals(2, mailCalls.get());
+        assertEquals("温妮", capturedSender.get());
+        assertEquals(5, capturedItems.get().size());
+        List<String> giveMsgs = new ArrayList<>();
+        while ((c = giveTarget.nextComponentMessage()) != null) {
+            giveMsgs.add(PlainTextComponentSerializer.plainText().serialize(c));
+        }
+        assertTrue(giveMsgs.stream().anyMatch(m -> m.contains("剩余 5 组礼包物品已由温妮寄送至你的邮箱")),
+                "Expected custom sender '温妮' in /kit give overflow prompt, got: " + giveMsgs);
+
+        // 3. SweetMail 发送失败时自动回退掉落脚下防丢物，并提示 claimed-dropped 而非 overflow-mailed
+        shouldSucceed.set(false);
+        PlayerMock fallbackPlayer = server.addPlayer("MailFallbackPlayer");
+        fallbackPlayer.setOp(true);
+        fillPlayerBagExcept(fallbackPlayer, 0, Material.COBBLESTONE);
+        while (fallbackPlayer.nextComponentMessage() != null) {
+            // drain
+        }
+        int groundItemsBefore = fallbackPlayer.getWorld().getEntitiesByClass(org.bukkit.entity.Item.class).size();
+        assertTrue(fallbackPlayer.performCommand("kit get supply"));
+        int groundItemsAfter = fallbackPlayer.getWorld().getEntitiesByClass(org.bukkit.entity.Item.class).size();
+        assertEquals(groundItemsBefore + 5, groundItemsAfter, "Failed SweetMail delivery must safely fall back to ground drops");
+        List<String> fallbackMsgs = new ArrayList<>();
+        while ((c = fallbackPlayer.nextComponentMessage()) != null) {
+            fallbackMsgs.add(PlainTextComponentSerializer.plainText().serialize(c));
+        }
+        assertTrue(fallbackMsgs.stream().anyMatch(m -> m.contains("掉落至脚下")),
+                "Fallback should emit claimed-dropped message, got: " + fallbackMsgs);
+        assertTrue(fallbackMsgs.stream().noneMatch(m -> m.contains("寄送至你的邮箱")));
+
+        // 4. 关闭钩子 hooks.sweetmail.enabled=false -> 不再调用 SweetMail，且恢复 REJECT 拒领
+        shouldSucceed.set(true);
+        mod.moduleConfig().set("hooks.sweetmail.enabled", false);
+        int callsBeforeDisabled = mailCalls.get();
+        while (fallbackPlayer.nextComponentMessage() != null) {
+            // drain
+        }
+        assertTrue(fallbackPlayer.performCommand("kit get supply"));
+        assertEquals(callsBeforeDisabled, mailCalls.get(), "Disabled SweetMail hook must not be invoked");
+
+        // 5. 若仓库存在真实 SweetMail JAR，直接校验 100% 反射签名契约
+        File sweetMailJar = new File("../../生存一区/plugins/SweetMail-1.1.12-plugin.jar");
+        if (sweetMailJar.isFile()) {
+            try (URLClassLoader cl = new URLClassLoader(new URL[]{sweetMailJar.toURI().toURL()}, getClass().getClassLoader())) {
+                List<String> errors = SweetMailKitHook.verifyReflectionContract(cl);
+                assertTrue(errors.isEmpty(), "SweetMail reflection contract mismatches: " + errors);
+            }
+        }
+    }
+
+    private static void fillPlayerBagExcept(PlayerMock player, int freeStorageSlots, Material filler) {
+        int fillCount = Math.max(0, 36 - freeStorageSlots);
+        for (int slot = 0; slot < fillCount; slot++) {
+            player.getInventory().setItem(slot, new ItemStack(filler, 64));
+        }
+        player.getInventory().setHelmet(new ItemStack(Material.IRON_HELMET, 1));
+        player.getInventory().setChestplate(new ItemStack(Material.IRON_CHESTPLATE, 1));
+        player.getInventory().setLeggings(new ItemStack(Material.IRON_LEGGINGS, 1));
+        player.getInventory().setBoots(new ItemStack(Material.IRON_BOOTS, 1));
+        player.getInventory().setItemInOffHand(new ItemStack(Material.SHIELD, 1));
     }
 
     // ==================== 6. AFK 模块测试 ====================

@@ -11,10 +11,12 @@ import cn.yvmou.yess.core.EssModule;
 import cn.yvmou.yess.core.ModuleIds;
 import cn.yvmou.yess.core.PlayerProfile;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -46,6 +48,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.stream.Collectors;
 
@@ -70,8 +73,39 @@ public final class KitModule extends EssModule {
 
     public static final String ACTION_KITS_RELOAD = "kits_reload";
 
+    private static final PlainTextComponentSerializer PLAIN = PlainTextComponentSerializer.plainText();
+
+    private record SweetMailSettings(
+            boolean enabled,
+            @NotNull String sender,
+            @NotNull String title,
+            @NotNull String icon,
+            int expireDays,
+            @NotNull List<String> content
+    ) {
+        private static final String DEFAULT_SENDER = "系统";
+        private static final String DEFAULT_TITLE = "【礼包补发】{kit}";
+        private static final String DEFAULT_ICON = "CHEST";
+        private static final int DEFAULT_EXPIRE_DAYS = 30;
+        private static final List<String> DEFAULT_CONTENT = List.of(
+                "你在领取礼包【{kit}】时背包空间不足，",
+                "{sender}已将剩余 {count} 组物品打包寄送至你的邮箱，请及时查收附件！"
+        );
+    }
+
+    private record DeliveryResult(int droppedCount, int mailedCount) {
+        boolean anyDropped() {
+            return droppedCount > 0;
+        }
+
+        boolean anyMailed() {
+            return mailedCount > 0;
+        }
+    }
+
     private final Map<String, KitDefinition> kitCache = new ConcurrentHashMap<>();
     private final Map<UUID, Map<String, KitRepository.ClaimRecord>> playerClaimCache = new ConcurrentHashMap<>();
+    private final SweetMailKitHook sweetMailHook = new SweetMailKitHook();
     private KitRepository repository;
 
     public KitModule(@NotNull YEssPlugin plugin) {
@@ -86,6 +120,7 @@ public final class KitModule extends EssModule {
     @Override
     protected void onModuleEnable(@NotNull ModuleContext context) {
         this.repository = new KitRepository(storage());
+        this.sweetMailHook.refresh();
         reloadKitCacheAsync();
 
         subscribeCrossServer(ACTION_KITS_RELOAD, msg -> reloadKitCacheAsync());
@@ -100,6 +135,7 @@ public final class KitModule extends EssModule {
 
     @Override
     protected void onModuleReload() {
+        this.sweetMailHook.refresh();
         reloadKitCacheAsync();
     }
 
@@ -112,6 +148,11 @@ public final class KitModule extends EssModule {
     @NotNull
     public KitRepository repository() {
         return repository;
+    }
+
+    @NotNull
+    public SweetMailKitHook sweetMailHook() {
+        return sweetMailHook;
     }
 
     @NotNull
@@ -326,7 +367,8 @@ public final class KitModule extends EssModule {
             return;
         }
 
-        boolean rejectWhenFull = "REJECT".equalsIgnoreCase(moduleConfig().getString("inventory-full-policy", "DROP"));
+        boolean rejectWhenFull = !isSweetMailActive()
+                && "REJECT".equalsIgnoreCase(moduleConfig().getString("inventory-full-policy", "DROP"));
         boolean autoEquip = isAutoEquipEnabledForKit(kit);
         boolean includeOffhand = isAutoEquipIncludeOffhand();
         ModuleContext mctx = requireContext();
@@ -380,8 +422,14 @@ public final class KitModule extends EssModule {
                         repository.rollbackClaimAsync(player.getUniqueId(), kit.name(), result.previousLastClaimedAt());
                         return;
                     }
-                    boolean dropped = deliverItemsOnEntityThread(player, items, autoEquip);
-                    send(player, dropped ? "claimed-dropped" : "claimed", formatKitDisplayName(kit));
+                    DeliveryResult delivery = deliverItemsOnEntityThread(player, kit, items, autoEquip);
+                    Component kitDisplay = formatKitDisplayName(kit);
+                    if (delivery.anyMailed()) {
+                        send(player, "claimed", kitDisplay);
+                        send(player, "overflow-mailed", delivery.mailedCount(), loadSweetMailSettings().sender(), kitDisplay);
+                    } else {
+                        send(player, delivery.anyDropped() ? "claimed-dropped" : "claimed", kitDisplay);
+                    }
                 });
             });
         });
@@ -530,10 +578,13 @@ public final class KitModule extends EssModule {
             if (!target.isOnline()) {
                 return;
             }
-            deliverItemsOnEntityThread(target, items, autoEquip);
+            DeliveryResult delivery = deliverItemsOnEntityThread(target, kit, items, autoEquip);
             Component kitDisplay = formatKitDisplayName(kit);
             send(sender, "given-sender", target.getName(), kitDisplay);
             send(target, "given-target", sender.getName(), kitDisplay);
+            if (delivery.anyMailed()) {
+                send(target, "overflow-mailed", delivery.mailedCount(), loadSweetMailSettings().sender(), kitDisplay);
+            }
         });
     }
 
@@ -707,8 +758,12 @@ public final class KitModule extends EssModule {
                         if (!player.isOnline()) {
                             return;
                         }
-                        deliverItemsOnEntityThread(player, items, autoEquip);
-                        send(player, "first-join-granted", formatKitDisplayName(kit));
+                        DeliveryResult delivery = deliverItemsOnEntityThread(player, kit, items, autoEquip);
+                        Component kitDisplay = formatKitDisplayName(kit);
+                        send(player, "first-join-granted", kitDisplay);
+                        if (delivery.anyMailed()) {
+                            send(player, "overflow-mailed", delivery.mailedCount(), loadSweetMailSettings().sender(), kitDisplay);
+                        }
                     });
                 });
             }
@@ -823,21 +878,101 @@ public final class KitModule extends EssModule {
         return required;
     }
 
-    /**
-     * 在玩家实体线程发放物品；开启自动穿戴时优先将可穿戴装备穿入对应装备槽，背包满则安全掉落至玩家脚下。
-     *
-     * @return 是否存在物品掉落到地上
-     */
-    private boolean deliverItemsOnEntityThread(
+    private boolean isSweetMailActive() {
+        return moduleConfig().getBoolean("hooks.sweetmail.enabled", false) && sweetMailHook.isAvailable();
+    }
+
+    @NotNull
+    private SweetMailSettings loadSweetMailSettings() {
+        ConfigurationSection sec = moduleConfig().getConfigurationSection("hooks.sweetmail");
+        if (sec == null) {
+            return new SweetMailSettings(
+                    false,
+                    SweetMailSettings.DEFAULT_SENDER,
+                    SweetMailSettings.DEFAULT_TITLE,
+                    SweetMailSettings.DEFAULT_ICON,
+                    SweetMailSettings.DEFAULT_EXPIRE_DAYS,
+                    SweetMailSettings.DEFAULT_CONTENT
+            );
+        }
+        boolean enabled = sec.getBoolean("enabled", false);
+        String sender = nonBlankOrDefault(sec.getString("sender"), SweetMailSettings.DEFAULT_SENDER);
+        String title = nonBlankOrDefault(sec.getString("title"), SweetMailSettings.DEFAULT_TITLE);
+        String icon = nonBlankOrDefault(sec.getString("icon"), SweetMailSettings.DEFAULT_ICON);
+        int expireDays = Math.max(0, sec.getInt("expire-days", SweetMailSettings.DEFAULT_EXPIRE_DAYS));
+        List<String> content = sec.contains("content")
+                ? sec.getStringList("content")
+                : SweetMailSettings.DEFAULT_CONTENT;
+        if (content.isEmpty()) {
+            content = SweetMailSettings.DEFAULT_CONTENT;
+        }
+        return new SweetMailSettings(enabled, sender, title, icon, expireDays, List.copyOf(content));
+    }
+
+    private boolean sendOverflowViaSweetMail(
             @NotNull Player player,
+            @NotNull KitDefinition kit,
+            @NotNull List<ItemStack> overflowItems,
+            @NotNull SweetMailSettings mailCfg
+    ) {
+        String kitPlain = PLAIN.serialize(formatKitDisplayName(kit)).trim();
+        if (kitPlain.isEmpty()) {
+            kitPlain = kit.name();
+        }
+        int stackCount = overflowItems.size();
+        String title = applyMailVars(mailCfg.title(), kitPlain, stackCount, mailCfg.sender());
+        List<String> pages = new ArrayList<>(mailCfg.content().size());
+        for (String line : mailCfg.content()) {
+            pages.add(applyMailVars(line, kitPlain, stackCount, mailCfg.sender()));
+        }
+        long expireAtMs = mailCfg.expireDays() > 0
+                ? System.currentTimeMillis() + TimeUnit.DAYS.toMillis(mailCfg.expireDays())
+                : 0L;
+        return sweetMailHook.sendItems(
+                player,
+                mailCfg.sender(),
+                title,
+                mailCfg.icon(),
+                pages,
+                overflowItems,
+                expireAtMs
+        );
+    }
+
+    @NotNull
+    private static String applyMailVars(@NotNull String template, @NotNull String kitName, int count, @NotNull String sender) {
+        return template
+                .replace("{kit}", kitName)
+                .replace("{count}", Integer.toString(count))
+                .replace("{sender}", sender);
+    }
+
+    @NotNull
+    private static String nonBlankOrDefault(@Nullable String raw, @NotNull String fallback) {
+        return (raw == null || raw.isBlank()) ? fallback : raw.trim();
+    }
+
+    /**
+     * 在玩家实体线程发放物品：
+     * <ol>
+     *     <li>开启自动穿戴时优先将可穿戴装备穿入对应装备槽；</li>
+     *     <li>其余物品放入玩家背包，无法容纳的溢出物品统一收集；</li>
+     *     <li>若启用了 SweetMail 钩子且服务可用，将所有溢出物品打包为单封系统邮件寄送至邮箱；
+     *         若未启用或寄送失败，则安全掉落至玩家脚下以防丢物。</li>
+     * </ol>
+     */
+    @NotNull
+    private DeliveryResult deliverItemsOnEntityThread(
+            @NotNull Player player,
+            @NotNull KitDefinition kit,
             @NotNull List<ItemStack> items,
             boolean autoEquip
     ) {
-        boolean anyDropped = false;
         boolean replaceExisting = autoEquip && isAutoEquipReplacePolicy();
         boolean includeOffhand = autoEquip && isAutoEquipIncludeOffhand();
         PlayerInventory inv = player.getInventory();
         Set<EquipmentSlot> equippedThisDelivery = EnumSet.noneOf(EquipmentSlot.class);
+        List<ItemStack> overflowItems = new ArrayList<>();
 
         for (ItemStack template : items) {
             ItemStack toDeliver = template.clone();
@@ -853,29 +988,58 @@ public final class KitModule extends EssModule {
                     if (replaceExisting) {
                         setEquipmentInSlot(inv, slot, toDeliver);
                         equippedThisDelivery.add(slot);
-                        if (addOrDropItem(player, current)) {
-                            anyDropped = true;
-                        }
+                        collectInventoryOverflow(inv, current, overflowItems);
                         continue;
                     }
                 }
             }
-            if (addOrDropItem(player, toDeliver)) {
-                anyDropped = true;
-            }
+            collectInventoryOverflow(inv, toDeliver, overflowItems);
         }
-        return anyDropped;
+
+        if (overflowItems.isEmpty()) {
+            return new DeliveryResult(0, 0);
+        }
+
+        SweetMailSettings mailCfg = loadSweetMailSettings();
+        if (mailCfg.enabled() && sweetMailHook.isAvailable()) {
+            if (sendOverflowViaSweetMail(player, kit, overflowItems, mailCfg)) {
+                return new DeliveryResult(0, overflowItems.size());
+            }
+            plugin().getLogger().warning("[kit] SweetMail 寄送玩家 " + player.getName()
+                    + " 的礼包 '" + kit.name() + "' 溢出物品失败，已自动回退为掉落至脚下以防丢物");
+        }
+
+        int dropped = dropItemsOnEntityThread(player, overflowItems);
+        return new DeliveryResult(dropped, 0);
     }
 
-    private static boolean addOrDropItem(@NotNull Player player, @NotNull ItemStack item) {
-        Map<Integer, ItemStack> overflow = player.getInventory().addItem(item);
-        if (!overflow.isEmpty() && player.getWorld() != null) {
+    private static void collectInventoryOverflow(
+            @NotNull PlayerInventory inv,
+            @NotNull ItemStack item,
+            @NotNull List<ItemStack> overflowOut
+    ) {
+        Map<Integer, ItemStack> overflow = inv.addItem(item);
+        if (!overflow.isEmpty()) {
             for (ItemStack extra : overflow.values()) {
-                player.getWorld().dropItemNaturally(player.getLocation(), extra);
+                if (!isAir(extra)) {
+                    overflowOut.add(extra);
+                }
             }
-            return true;
         }
-        return false;
+    }
+
+    private static int dropItemsOnEntityThread(@NotNull Player player, @NotNull List<ItemStack> overflowItems) {
+        if (player.getWorld() == null) {
+            return 0;
+        }
+        int dropped = 0;
+        for (ItemStack extra : overflowItems) {
+            if (!isAir(extra)) {
+                player.getWorld().dropItemNaturally(player.getLocation(), extra);
+                dropped++;
+            }
+        }
+        return dropped;
     }
 
     /**
