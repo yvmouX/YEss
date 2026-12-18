@@ -15,6 +15,7 @@ import java.util.Map;
  */
 public record CoreConfig(
         int configVersion,
+        boolean debug,
         @NotNull String serverId,
         @NotNull String language,
         boolean useClientLocale,
@@ -268,6 +269,7 @@ public record CoreConfig(
 
         return new CoreConfig(
                 version,
+                cfg.getBoolean("debug", false),
                 serverId,
                 lang,
                 useClientLocale,

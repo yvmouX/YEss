@@ -9,6 +9,9 @@
 
 config-version: 2
 
+# 是否输出 YLib/YEss 详细调试日志（默认关闭，排查问题时可设为 true 并执行 /yess reload）
+debug: false
+
 # 本服务器唯一标识（跨服模式必填，建议与 Velocity/BungeeCord 的 server 名称保持一致）
 server-id: "survival-1"
 

@@ -85,6 +85,7 @@ public class YEssPlugin extends JavaPlugin {
 
         // 1. 初始化 YLib（调度器 / 命令管理器 / 多语言 / 模块容器 / 跨服总线）
         this.ylib = YLib.init(this, overrides == null ? null : overrides.scheduler());
+        this.ylib.setLoggerDebug(coreConfig.debug());
         this.scheduler = ylib.getScheduler();
 
         this.coreMessages = ylib.createMessageService(MessageSettings.builder()
@@ -254,6 +255,7 @@ public class YEssPlugin extends JavaPlugin {
             networkPlayers.restartHeartbeatTask();
         }
         if (ylib != null) {
+            ylib.setLoggerDebug(coreConfig.debug());
             ylib.getCommandManager().reload();
         }
         if (moduleManager != null) {

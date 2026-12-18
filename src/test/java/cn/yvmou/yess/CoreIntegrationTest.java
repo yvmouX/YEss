@@ -109,6 +109,19 @@ class CoreIntegrationTest {
 
     @Test
     void essModuleLifecycleSchemaPapiCrossServerAndAutoCleanup() throws Exception {
+        // 0. YLib 调试日志默认关闭，可通过 config.yml 的 debug 字段热重载切换
+        assertFalse(plugin.coreConfig().debug());
+        assertFalse(plugin.ylib().getLogger().isDebug(), "YEss should disable YLib debug logging by default");
+        plugin.getConfig().set("debug", true);
+        plugin.saveConfig();
+        plugin.reloadCore();
+        assertTrue(plugin.coreConfig().debug());
+        assertTrue(plugin.ylib().getLogger().isDebug());
+        plugin.getConfig().set("debug", false);
+        plugin.saveConfig();
+        plugin.reloadCore();
+        assertFalse(plugin.ylib().getLogger().isDebug());
+
         // 1. 模块严格默认关闭：未启用时不应触发 initSchema、不应注册命令/占位符/跨服订阅
         assertFalse(demoModule.isEnabled());
         assertEquals(0, demoModule.schemaInitCount.get());
